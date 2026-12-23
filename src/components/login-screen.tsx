@@ -18,6 +18,13 @@ export function LoginPage() {
   const [fase, setFase] = useState("verificando");
   const [url, setUrl] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
+  // rev.48: aviso quando a sessão foi encerrada por inatividade
+  const [expirou, setExpirou] = useState(false);
+  useEffect(() => {
+    try {
+      setExpirou(new URLSearchParams(window.location.search).get("expirou") === "1");
+    } catch {}
+  }, []);
   const marca = useMarca();
   const fundoLogin = fundoStyle(marca.fundoModoLogin, marca.corFundoLogin, imagemDe(marca, "fundoLogin"));
   function prepararLogin() {
@@ -163,6 +170,11 @@ export function LoginPage() {
                 <Link to="/painel" className="font-semibold text-accent">
                   Abrindo o painel…
                 </Link>
+              </p>
+            ) : null}
+            {expirou && !user ? (
+              <p className="mt-4 text-center text-sm text-muted">
+                Sua sessão foi encerrada por inatividade. Entre de novo.
               </p>
             ) : null}
             {!ready ? (

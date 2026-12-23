@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { caixaAlta } from "@/lib/mascaras";
+import { OPCOES_SESSAO } from "@/lib/tempo-sessao";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Field, TextInput } from "@/components/ui";
 import {
@@ -11,6 +12,7 @@ import {
   redefinirSenha,
   setAtivo,
   setGrupo,
+  setTempoSessao,
 } from "@/lib/vendas.functions";
 import { PADRAO_NOVO } from "@/lib/permissoes";
 
@@ -258,6 +260,35 @@ export function EquipePage() {
                             </select>
                           </label>
                         )}
+                        {euSuper ? (
+                          <label className="flex items-center gap-2 text-sm text-muted">
+                            Sessão
+                            <select
+                              className="h-11 rounded border border-line bg-form px-3 text-sm text-ink"
+                              value={row.sessaoMinutos === null ? "" : String(row.sessaoMinutos)}
+                              onChange={(e) =>
+                                setTempoSessao({
+                                  data: {
+                                    alvo: "usuario",
+                                    id: row.userId,
+                                    minutos: e.target.value === "" ? null : Number(e.target.value),
+                                  },
+                                })
+                                  .then(reload)
+                                  .catch(falha)
+                              }
+                            >
+                              <option value="">
+                                {row.grupoId ? "Usar o do grupo" : "Usar o do sistema"}
+                              </option>
+                              {OPCOES_SESSAO.map(([valor, nome]) => (
+                                <option key={valor} value={valor}>
+                                  {nome}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : null}
                         <Button
                           variant="quiet"
                           type="button"

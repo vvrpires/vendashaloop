@@ -54,9 +54,7 @@ export type VerifiedUser = { id: string; email: string | null };
  * as a bearer token, which we present as `Authorization: Bearer …` (the `bearer`
  * plugin resolves it). When deployed no token is passed and the cookie is used.
  */
-export async function getSessionUser(
-  bearerToken?: string,
-): Promise<VerifiedUser | null> {
+export async function getSessionUser(bearerToken?: string, tocar = true): Promise<VerifiedUser | null> {
   if (!authConfigured && !gateIdentityEnabled()) return null;
   const request = getRequest();
   if (!request) return null;
@@ -67,6 +65,11 @@ export async function getSessionUser(
   }
   const session = await auth.api.getSession({ headers });
   if (!session?.user) return null;
+  // rev.48: tempo de sessão por inatividade
+  if (session.session?.id) {
+    const { sessaoAtiva } = await import("./sessao-inatividade.server");
+    if (!(await sessaoAtiva(session.session.id, tocar))) return null;
+  }
   return { id: session.user.id, email: session.user.email ?? null };
 }
 

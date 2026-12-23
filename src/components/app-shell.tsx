@@ -7,7 +7,8 @@ import { UserButton } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { pode } from "@/lib/permissoes";
 import { BrandLogo, fundoStyle, imagemDe, useMarca } from "@/lib/use-marca";
-import { definirSenha, ensureProfile } from "@/lib/vendas.functions";
+import { definirSenha, ensureProfile, sinalAtividade, verificarSessao } from "@/lib/vendas.functions";
+import { getBearerToken } from "@/lib/auth/client";
 
 const links = [
   {
@@ -152,6 +153,46 @@ export function AppShell({ children }) {
   const [senhaBusy, setSenhaBusy] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const [recolhido, setRecolhido] = useState(false);
+  // rev.48: tempo de sessão por inatividade. Clique ou tecla conta como atividade (no máximo 1 aviso por minuto);
+  // a cada minuto confere se a sessão ainda vale e, se expirou, sai e volta para o login.
+  useEffect(() => {
+    if (!user) return;
+    let ultimoSinal = Date.now();
+    let saindo = false;
+    const sair = () => {
+      if (saindo) return;
+      saindo = true;
+      authClient
+        .signOut()
+        .catch(() => undefined)
+        .finally(() => {
+          try {
+            window.sessionStorage.removeItem("grok-auth.bearer-token");
+          } catch {}
+          window.location.href = "/?expirou=1";
+        });
+    };
+    const checar = () =>
+      verificarSessao({ data: { bearer: getBearerToken() ?? "" } })
+        .then((r) => {
+          if (!r.ativa) sair();
+        })
+        .catch(() => undefined);
+    const atividade = () => {
+      if (Date.now() - ultimoSinal < 60e3) return;
+      ultimoSinal = Date.now();
+      sinalAtividade().catch(() => checar());
+    };
+    checar();
+    const timer = window.setInterval(checar, 60e3);
+    window.addEventListener("click", atividade);
+    window.addEventListener("keydown", atividade);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("click", atividade);
+      window.removeEventListener("keydown", atividade);
+    };
+  }, [user?.id]);
   useEffect(() => {
     setMenuAberto(false);
   }, [path]);
