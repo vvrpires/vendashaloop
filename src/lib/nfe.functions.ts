@@ -110,7 +110,11 @@ function mensagemErro(payload) {
     if (lista.length)
       return lista
         .map((item) =>
-          [item.Codigo ?? item.codigo, item.Descricao ?? item.descricao ?? item.Mensagem]
+          [
+            item.Codigo ?? item.codigo,
+            item.Descricao ?? item.descricao ?? item.Mensagem,
+            item.Complemento ?? item.complemento,
+          ]
             .filter(Boolean)
             .join(" "),
         )
@@ -130,9 +134,15 @@ async function emitirNfseNacional(nota) {
   if (id.length !== 45) throw new Error("Não foi possível montar o identificador da NFS-e nacional.");
   const dhEmi = new Date(new Date().getTime() - 108e5).toISOString().slice(0, 19) + "-03:00";
   const trib = codigoNacional(nota.codigoServico);
+  // rev.49: a produção restrita (homologação) só aceita o leiaute 1.02 desde 08/12/2026 (antes dava E1235);
+  // a produção segue no 1.00, que não tem finNFSe nem indDest.
+  const homologacao = nota.ambiente !== "producao";
+  const versaoDps = homologacao ? "1.02" : "1.00";
+  const finNFSe = homologacao ? "<finNFSe>0</finNFSe>" : "";
+  const indDest = homologacao ? "<indDest>0</indDest>" : "";
   const docTag = doc.length === 14 ? `<CNPJ>${doc}</CNPJ>` : `<CPF>${doc}</CPF>`;
   const signed = sign(
-    `<?xml version="1.0" encoding="UTF-8"?><DPS versao="1.00" xmlns="http://www.sped.fazenda.gov.br/nfse"><infDPS Id="${id}"><tpAmb>${nota.ambiente === "producao" ? "1" : "2"}</tpAmb><dhEmi>${dhEmi}</dhEmi><verAplic>Vendas1</verAplic><serie>${serie}</serie><nDPS>${numero}</nDPS><dCompet>${data}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>${nota.codigoMunicipio}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ><regTrib><opSimpNac>2</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest><toma>${docTag}<xNome>${escapeXml(nota.tomadorNome)}</xNome></toma><serv><locPrest><cLocPrestacao>${nota.codigoMunicipio}</cLocPrestacao></locPrest><cServ><cTribNac>${trib}</cTribNac><xDescServ>${escapeXml(nota.discriminacao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${nota.total.toFixed(2)}</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib></valores></infDPS></DPS>`,
+    `<?xml version="1.0" encoding="UTF-8"?><DPS versao="${versaoDps}" xmlns="http://www.sped.fazenda.gov.br/nfse"><infDPS Id="${id}"><tpAmb>${nota.ambiente === "producao" ? "1" : "2"}</tpAmb><dhEmi>${dhEmi}</dhEmi><verAplic>Vendas1</verAplic><serie>${serie}</serie><nDPS>${numero}</nDPS><dCompet>${data}</dCompet><tpEmit>1</tpEmit>${finNFSe}<cLocEmi>${nota.codigoMunicipio}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ><regTrib><opSimpNac>2</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest><toma>${docTag}<xNome>${escapeXml(nota.tomadorNome)}</xNome></toma>${indDest}<serv><locPrest><cLocPrestacao>${nota.codigoMunicipio}</cLocPrestacao></locPrest><cServ><cTribNac>${trib}</cTribNac><xDescServ>${escapeXml(nota.discriminacao.slice(0, 2000))}</xDescServ></cServ></serv><valores><vServPrest><vServ>${nota.total.toFixed(2)}</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib></valores></infDPS></DPS>`,
     id,
     key,
     cert,
@@ -241,7 +251,24 @@ export const emitirNota = createServerFn({ method: "POST" })
     const produtos = await sql`select descricao, tipo, ncm, cfop, cst, unidade from produtos`;
     const itens = JSON.parse(String(row.itens ?? "[]"));
     const total = num(row.total);
-    const desconto = num(row.desconto);
+    // rev.49: separa produtos (NF-e) e serviços (NFS-e) pelo Catálogo; item fora do Catálogo conta como serviço.
+    // O desconto do orçamento é dividido entre as partes na proporção do valor de cada uma.
+    const tipoDe = new Map(produtos.map((item) => [String(item.descricao).trim().toLowerCase(), item.tipo]));
+    const ehProduto = (item) =>
+      tipoDe.get(
+        String(item.desc ?? "")
+          .trim()
+          .toLowerCase(),
+      ) === "produto";
+    const valorItem = (item) => Math.round((num(item.qtd) || 1) * num(item.unit) * 100) / 100;
+    const bruto = itens.reduce((soma, item) => soma + valorItem(item), 0);
+    const fator = bruto > 0 ? Math.min(1, total / bruto) : 1;
+    const itensServico = itens.filter((item) => String(item.desc ?? "").trim() && !ehProduto(item));
+    const brutoProdutos = itens.filter(ehProduto).reduce((soma, item) => soma + valorItem(item), 0);
+    const totalServicos =
+      Math.round(itensServico.reduce((soma, item) => soma + valorItem(item), 0) * fator * 100) / 100;
+    const totalProdutos = Math.round(brutoProdutos * fator * 100) / 100;
+    const descontoProdutos = Math.round((brutoProdutos - totalProdutos) * 100) / 100;
     const certificado = cert();
     const ambiente = emp.ambiente === "producao" ? "producao" : "homologacao";
     const base = {
@@ -264,15 +291,19 @@ export const emitirNota = createServerFn({ method: "POST" })
       if (String(row.nfse_numero ?? "")) throw new Error("Este orçamento já tem NFS-e.");
       const im = digits(String(emp.im ?? ""));
       if (!im) throw new Error("Informe a inscrição municipal em Minha empresa.");
+      if (!itensServico.length || totalServicos <= 0)
+        throw new Error(
+          "Não há serviço no orçamento. A NFS-e é só para serviços (no Catálogo, tipo Serviço).",
+        );
       const seq = await sql`select proximo_nfse::int as n from empresa where id = 1`;
-      const discriminacao = itens
+      const discriminacao = itensServico
         .map((item) => String(item.desc ?? "").trim())
         .filter(Boolean)
         .join("; ");
       const nota = await emitirNfseNacional({
         numero: String(seq[0]?.n || 1),
         data: String(row.data ?? ""),
-        total,
+        total: totalServicos,
         cnpj,
         inscricaoMunicipal: im,
         codigoServico: String(emp.codigo_servico || "010701"),
@@ -332,9 +363,8 @@ export const emitirNota = createServerFn({ method: "POST" })
     }
     if (!items.length)
       throw new Error("Não há produto no orçamento. Cadastre o item como produto, com NCM e CFOP.");
-    const seq = await sql`
-      update empresa set proximo_nfe = proximo_nfe + 1 where id = 1 returning (proximo_nfe - 1)::int as n
-    `;
+    // rev.49: o número só avança quando a SEFAZ autoriza (antes, cada recusa pulava um número)
+    const seq = await sql`select proximo_nfe::int as n from empresa where id = 1`;
     const config = {
       ...base,
       model: "nfe",
@@ -359,11 +389,11 @@ export const emitirNota = createServerFn({ method: "POST" })
       payments: [
         {
           method: payMethod(String(row.pagamento ?? "")),
-          amount: total,
+          amount: totalProdutos,
         },
       ],
-      totalAmount: total,
-      discountAmount: desconto,
+      totalAmount: totalProdutos,
+      discountAmount: descontoProdutos,
       customerCpf: doc.length === 11 ? doc : undefined,
       config,
       nfeData: {
@@ -386,8 +416,23 @@ export const emitirNota = createServerFn({ method: "POST" })
         informacoesAdicionais: `Orcamento ${String(row.numero ?? "")}`,
       },
     });
-    if (!result.success)
-      throw new Error(result.errorHint || result.errorMessage || "A SEFAZ rejeitou a NF-e.");
+    if (!result.success) {
+      // rev.49: mostra o motivo que a SEFAZ devolveu (antes aparecia só "SEFAZ retornou HTTP 500")
+      const bruta = typeof result.rawResponse === "string" ? result.rawResponse : "";
+      const motivo = bruta
+        ? (
+            bruta.match(/<(?:\w+:)?(?:Text|faultstring|xMotivo)[^>]*>([\s\S]*?)<\//i)?.[1] ??
+            bruta.replace(/<[^>]+>/g, " ")
+          )
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 300)
+        : "";
+      const principal = result.errorHint || result.errorMessage || "A SEFAZ rejeitou a NF-e.";
+      console.error("[nfe] recusa", result.errorCode, principal, bruta.slice(0, 2000));
+      throw new Error(motivo && !principal.includes(motivo) ? `${principal} — ${motivo}` : principal);
+    }
+    await sql`update empresa set proximo_nfe = greatest(proximo_nfe, ${config.numeroNf + 1}) where id = 1`;
     const numeroNf = String(result.numeroDocumento ?? config.numeroNf);
     await sql`
       update orcamentos
