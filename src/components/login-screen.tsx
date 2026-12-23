@@ -38,6 +38,10 @@ export function LoginPage() {
       })
       .catch(() => setFase("banco"));
   }, []);
+  // rev.48: já está logado? Vai direto para o painel, sem mostrar a tela de login
+  useEffect(() => {
+    if (fase === "login" && !isPending && user) void router.navigate({ to: "/painel", replace: true });
+  }, [fase, isPending, user]);
   async function onConectar(event) {
     event.preventDefault();
     setBusy(true);
@@ -157,7 +161,7 @@ export function LoginPage() {
             {!isPending && user ? (
               <p className="mt-4 text-center text-sm">
                 <Link to="/painel" className="font-semibold text-accent">
-                  Continuar para o painel
+                  Abrindo o painel…
                 </Link>
               </p>
             ) : null}

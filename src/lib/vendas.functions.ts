@@ -766,12 +766,22 @@ function readOrcInput(input, requireId) {
     numero: clip(row.numero, 32),
   };
 }
+// rev.48: orçamento pendente com o prazo (data + validade em dias) vencido vira "cancelado".
+// Roda sempre que a lista de orçamentos, o painel ou os relatórios são abertos.
+async function cancelarVencidos(sql) {
+  await sql`
+    update orcamentos set status = 'cancelado', updated_at = now()
+    where status = 'pendente'
+      and data + validade < (now() at time zone 'America/Sao_Paulo')::date
+  `;
+}
 export const listOrcamentos = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const who = await member(context.userId);
     exigirAlgum(who, ["orcamentos", "painel"]);
     const sql = await getSql();
+    await cancelarVencidos(sql);
     return (
       ehDono(who.role)
         ? await sql`select * from orcamentos order by data desc, seq desc`
@@ -794,6 +804,7 @@ export const dadosRelatorio = createServerFn({ method: "GET" })
     const who = await member(context.userId);
     exigir(who, "relatorios");
     const sql = await getSql();
+    await cancelarVencidos(sql);
     const rows = await sql`
       select o.*, coalesce(p.name, '') as vendedor_nome, coalesce(g.nome, '') as grupo_nome,
              p.grupo_id as vendedor_grupo
