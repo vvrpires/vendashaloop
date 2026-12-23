@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { caixaAlta } from "@/lib/mascaras";
+import { OPCOES_SESSAO, nomeTempoSessao } from "@/lib/tempo-sessao";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CampoImagem } from "@/components/campo-imagem";
@@ -14,6 +15,8 @@ import {
   deleteTema,
   getEmpresa,
   listGrupos,
+  getTempoSessao,
+  setTempoSessao,
   listTemas,
   saveEmpresa,
   saveGrupo,
@@ -541,10 +544,21 @@ function GruposPainel() {
   const [permissoes, setMarcadas] = useState([...PADRAO_NOVO]);
   const [aberto, setAberto] = useState("");
   const [erro, setErro] = useState("");
+  const [sessaoSistema, setSessaoSistema] = useState(0);
   function carregar() {
     listGrupos()
       .then(setGrupos)
       .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível carregar."));
+    getTempoSessao()
+      .then((r) => setSessaoSistema(r.sistema))
+      .catch(() => undefined);
+  }
+  // rev.48: tempo de sessão (sistema todo ou por grupo)
+  function salvarSessao(alvo, id, valor) {
+    setErro("");
+    setTempoSessao({ data: { alvo, id, minutos: valor === "" ? null : Number(valor) } })
+      .then(carregar)
+      .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível salvar."));
   }
   useEffect(() => {
     carregar();
@@ -570,6 +584,27 @@ function GruposPainel() {
   return (
     <div className="space-y-4">
       {erro ? <p className="text-sm text-danger">{erro}</p> : null}
+      <Card>
+        <p className="font-semibold">Tempo de sessão</p>
+        <p className="mt-1 text-xs text-muted">
+          Depois desse tempo sem usar o sistema, o usuário é desconectado e precisa entrar de novo. Vale para
+          todos; um grupo ou um usuário (em Usuários) com tempo próprio usa o dele.
+        </p>
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+          Sistema todo
+          <select
+            className="h-11 rounded border border-line bg-form px-3 text-sm text-ink"
+            value={String(sessaoSistema)}
+            onChange={(e) => salvarSessao("sistema", "", e.target.value)}
+          >
+            {OPCOES_SESSAO.map(([valor, nome]) => (
+              <option key={valor} value={valor}>
+                {nome}
+              </option>
+            ))}
+          </select>
+        </label>
+      </Card>
       <Card>
         <form className="grid gap-3" onSubmit={criar}>
           <Field label="Novo grupo">
@@ -610,7 +645,14 @@ function GruposPainel() {
             .map((grupo) => (
               <li key={grupo.id} className="py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="font-semibold">{grupo.nome}</p>
+                  <p className="font-semibold">
+                    {grupo.nome}
+                    {grupo.sessaoMinutos !== null ? (
+                      <span className="ml-2 text-xs font-normal text-muted">
+                        Sessão: {nomeTempoSessao(grupo.sessaoMinutos)}
+                      </span>
+                    ) : null}
+                  </p>
                   <Button
                     variant="quiet"
                     type="button"
@@ -619,6 +661,23 @@ function GruposPainel() {
                     {aberto === grupo.id ? "Fechar" : "Abrir"}
                   </Button>
                 </div>
+                {aberto === grupo.id ? (
+                  <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+                    Tempo de sessão
+                    <select
+                      className="h-11 rounded border border-line bg-form px-3 text-sm text-ink"
+                      value={grupo.sessaoMinutos === null ? "" : String(grupo.sessaoMinutos)}
+                      onChange={(e) => salvarSessao("grupo", grupo.id, e.target.value)}
+                    >
+                      <option value="">Usar o do sistema ({nomeTempoSessao(sessaoSistema)})</option>
+                      {OPCOES_SESSAO.map(([valor, nome]) => (
+                        <option key={valor} value={valor}>
+                          {nome}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 {aberto === grupo.id ? (
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
                     {PERMISSOES.map((item) => {

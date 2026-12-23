@@ -187,6 +187,17 @@ export function OrcamentosPage() {
     });
     await reload();
   }
+  // rev.48: cancela o orçamento aberto (não vale para venda confirmada)
+  async function cancelarOrcamento() {
+    if (!draft || draft.status === "venda" || draft.status === "cancelado") return;
+    if (!confirm("Cancelar este orçamento?")) return;
+    setError("");
+    const next = { ...draft, status: "cancelado" };
+    const saved = await saveOrcamento({ data: next });
+    setNumero(saved.numero);
+    setDraft({ ...next, id: saved.id });
+    await reload();
+  }
   async function printOs() {
     if (!draft) return;
     setError("");
@@ -823,6 +834,19 @@ export function OrcamentosPage() {
               <Button variant="quiet" type="button" onClick={whatsapp}>
                 WhatsApp
               </Button>
+              {acesso.criar && draft.id && draft.status !== "venda" && draft.status !== "cancelado" ? (
+                <Button
+                  variant="danger"
+                  type="button"
+                  onClick={() => {
+                    cancelarOrcamento().catch((err) =>
+                      setError(err instanceof Error ? err.message : "Falha ao cancelar o orçamento."),
+                    );
+                  }}
+                >
+                  Cancelar orçamento
+                </Button>
+              ) : null}
               <Button variant="ghost" type="button" onClick={() => setDraft(null)}>
                 Voltar
               </Button>

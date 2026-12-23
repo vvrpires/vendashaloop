@@ -5,6 +5,7 @@ import { getSql } from "@/lib/db";
 import { num } from "@/lib/money";
 import { PERMISSOES, pode } from "@/lib/permissoes";
 import { NOMES_MODELOS } from "@/lib/modelos-tema";
+import { minutosValidos } from "@/lib/tempo-sessao";
 
 const ADMIN_EMAIL = "admin@haloop.com.br";
 const ADMIN_PASSWORD = "admin";
@@ -766,12 +767,22 @@ function readOrcInput(input, requireId) {
     numero: clip(row.numero, 32),
   };
 }
+// rev.48: orçamento pendente com o prazo (data + validade em dias) vencido vira "cancelado".
+// Roda sempre que a lista de orçamentos, o painel ou os relatórios são abertos.
+async function cancelarVencidos(sql) {
+  await sql`
+    update orcamentos set status = 'cancelado', updated_at = now()
+    where status = 'pendente'
+      and data + validade < (now() at time zone 'America/Sao_Paulo')::date
+  `;
+}
 export const listOrcamentos = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const who = await member(context.userId);
     exigirAlgum(who, ["orcamentos", "painel"]);
     const sql = await getSql();
+    await cancelarVencidos(sql);
     return (
       ehDono(who.role)
         ? await sql`select * from orcamentos order by data desc, seq desc`
@@ -794,6 +805,7 @@ export const dadosRelatorio = createServerFn({ method: "GET" })
     const who = await member(context.userId);
     exigir(who, "relatorios");
     const sql = await getSql();
+    await cancelarVencidos(sql);
     const rows = await sql`
       select o.*, coalesce(p.name, '') as vendedor_nome, coalesce(g.nome, '') as grupo_nome,
              p.grupo_id as vendedor_grupo
@@ -931,14 +943,16 @@ export const listEquipe = createServerFn({ method: "GET" })
     return (
       await (await getSql())`
       select p.user_id, p.name, p.role, coalesce(p.username, split_part(u.email, '@', 1)) as username,
-             p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes
+             p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes,
+             p.sessao_minutos
       from profiles p
       join "user" u on u.id = p.user_id
       left join grupos g on g.id = p.grupo_id
       order by p.created_at
     `
-    ).map((row) =>
-      montarPerfil(
+    ).map((row) => ({
+      sessaoMinutos: row.sessao_minutos ?? null,
+      ...montarPerfil(
         {
           user_id: row.user_id,
           name: row.name,
@@ -957,7 +971,7 @@ export const listEquipe = createServerFn({ method: "GET" })
         row.username || "",
         papel(row.role, ""),
       ),
-    );
+    }));
   });
 export const setRole = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -1117,12 +1131,13 @@ export const listGrupos = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const who = await exigirUsuarios(context.userId);
-    return (await (await getSql())`select id, nome, permissoes from grupos order by nome`)
+    return (await (await getSql())`select id, nome, permissoes, sessao_minutos from grupos order by nome`)
       .filter((row) => who.role === "superadmin" || String(row.nome).trim().toLowerCase() !== GRUPO_ADMIN)
       .map((row) => ({
         id: String(row.id),
         nome: row.nome,
         permissoes: row.permissoes || "",
+        sessaoMinutos: row.sessao_minutos ?? null,
       }));
   });
 export const saveGrupo = createServerFn({ method: "POST" })
@@ -1424,3 +1439,50 @@ export const usarModelo = createServerFn({ method: "POST" })
     `;
     return { ok: true };
   });
+
+// rev.48: tempo de sessão por inatividade. Só o superadmin define: sistema todo, grupo ou usuário.
+// Vale o do usuário; se não tiver, o do grupo; se não tiver, o do sistema.
+export const getTempoSessao = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await exigirSuper(context.userId);
+    const rows = await (await getSql())`select sessao_minutos from empresa where id = 1`;
+    return { sistema: Number(rows[0]?.sessao_minutos ?? 0) };
+  });
+export const setTempoSessao = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const alvo = ["sistema", "grupo", "usuario"].includes(row.alvo) ? row.alvo : "";
+    if (!alvo) throw new Error("Escolha onde aplicar o tempo de sessão.");
+    const minutos = minutosValidos(row.minutos);
+    if (alvo === "sistema" && minutos === null) throw new Error("Escolha o tempo de sessão do sistema.");
+    return { alvo, id: clip(row.id, 20), minutos };
+  })
+  .handler(async ({ context, data }) => {
+    await exigirSuper(context.userId);
+    const sql = await getSql();
+    if (data.alvo === "sistema") {
+      await sql`update empresa set sessao_minutos = ${data.minutos} where id = 1`;
+    } else if (data.alvo === "grupo") {
+      const feito =
+        await sql`update grupos set sessao_minutos = ${data.minutos} where id = ${data.id} returning id`;
+      if (!feito[0]) throw new Error("Grupo não encontrado.");
+    } else {
+      const feito =
+        await sql`update profiles set sessao_minutos = ${data.minutos} where user_id = ${data.id} returning user_id`;
+      if (!feito[0]) throw new Error("Usuário não encontrado.");
+    }
+    return { ok: true };
+  });
+// Checagem periódica da tela: não conta como atividade.
+export const verificarSessao = createServerFn({ method: "POST" })
+  .validator((input) => ({ bearer: clip(input?.bearer, 400) }))
+  .handler(async ({ data }) => {
+    const { getSessionUser } = await import("@/lib/auth/verify.server");
+    return { ativa: Boolean(await getSessionUser(data.bearer || undefined, false)) };
+  });
+// Clique ou digitação na tela: conta como atividade (o authMiddleware registra).
+export const sinalAtividade = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async () => ({ ok: true }));
