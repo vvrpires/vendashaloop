@@ -558,6 +558,63 @@ function pdfParaBuffer(doc) {
   });
 }
 
+/** procEventoNFe = evento de cancelamento assinado + retEvento devolvido pela SEFAZ. */
+function montarProcEventoNfe(eventoXml, respostaXml) {
+  // o que vai à SEFAZ é o envEvento (lote); o procEventoNFe leva só o <evento> assinado
+  const evento = String(eventoXml ?? "").match(/<evento[\s>][\s\S]*<\/evento>/)?.[0] ?? "";
+  const ret = String(respostaXml ?? "").match(/<retEvento[\s>][\s\S]*?<\/retEvento>/)?.[0] ?? "";
+  if (!evento || !ret) return "";
+  const eventoComNs = evento.includes("xmlns=")
+    ? evento
+    : evento.replace("<evento", '<evento xmlns="http://www.portalfiscal.inf.br/nfe"');
+  const retComNs = ret.includes("xmlns=")
+    ? ret
+    : ret.replace("<retEvento", '<retEvento xmlns="http://www.portalfiscal.inf.br/nfe"');
+  return `<?xml version="1.0" encoding="UTF-8"?><procEventoNFe versao="1.00" xmlns="http://www.portalfiscal.inf.br/nfe">${eventoComNs}${retComNs}</procEventoNFe>`;
+}
+
+/** Consulta a NF-e na SEFAZ (SVRS) e devolve o procEventoNFe do cancelamento (tpEvento 110111). */
+async function buscarCancelamentoNfe(chave, ambiente) {
+  const { key, cert: certPem } = certificate();
+  const tpAmb = ambiente === "producao" ? "1" : "2";
+  const url =
+    ambiente === "producao"
+      ? "https://nfe.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx"
+      : "https://nfe-homologacao.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx";
+  const ns = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4";
+  const corpo = `<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><nfeDadosMsg xmlns="${ns}"><consSitNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><tpAmb>${tpAmb}</tpAmb><xServ>CONSULTAR</xServ><chNFe>${digits(chave)}</chNFe></consSitNFe></nfeDadosMsg></soap12:Body></soap12:Envelope>`;
+  const resposta = await new Promise((resolve, reject) => {
+    const req = nodeHTTPS.request(
+      url,
+      {
+        method: "POST",
+        key,
+        cert: certPem,
+        headers: {
+          "Content-Type": `application/soap+xml; charset=utf-8; action="${ns}/nfeConsultaNF"`,
+          "Content-Length": Buffer.byteLength(corpo),
+        },
+      },
+      (res) => {
+        const partes = [];
+        res.on("data", (parte) => partes.push(parte));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(partes).toString("utf8") }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.write(corpo);
+    req.end();
+  });
+  if (resposta.status !== 200)
+    throw new Error(`A consulta da NF-e na SEFAZ falhou (HTTP ${resposta.status}).`);
+  const eventos = resposta.body.match(/<procEventoNFe[\s>][\s\S]*?<\/procEventoNFe>/g) ?? [];
+  const cancelamento = eventos.find((evento) => evento.includes("<tpEvento>110111</tpEvento>"));
+  if (!cancelamento) throw new Error("A SEFAZ não devolveu o evento de cancelamento desta NF-e.");
+  return `<?xml version="1.0" encoding="UTF-8"?>${cancelamento}`;
+}
+
 async function notaDoUsuario(sql, userId, notaId) {
   const nota = (await sql`select * from notas_fiscais where id = ${notaId}`)[0];
   if (!nota) throw new Error("Nota não encontrada.");
@@ -603,6 +660,13 @@ export const baixarNota = createServerFn({ method: "POST" })
     const nota = await notaDoUsuario(sql, context.userId, data.notaId);
     const nomeBase = `${nota.tipo === "nfe" ? "NF-e" : "NFS-e"}-${nota.numero}`;
     if (data.formato === "xml-cancelamento") {
+      if (nota.status !== "cancelada") throw new Error("Esta nota não está cancelada.");
+      if (!nota.xml_cancelamento && nota.tipo === "nfe" && nota.chave) {
+        // notas canceladas antes de o sistema guardar o evento: busca na SEFAZ
+        const xml = await buscarCancelamentoNfe(nota.chave, nota.ambiente);
+        await sql`update notas_fiscais set xml_cancelamento = ${xml} where id = ${nota.id}`;
+        nota.xml_cancelamento = xml;
+      }
       if (!nota.xml_cancelamento) throw new Error("Esta nota não tem XML de cancelamento.");
       return {
         nome: `${nomeBase}-cancelamento.xml`,
@@ -705,10 +769,18 @@ export const cancelarNota = createServerFn({ method: "POST" })
           .join(" "),
       );
     }
+    // XML do cancelamento: NFS-e = evento registrado devolvido pela Sefin;
+    // NF-e = procEventoNFe (evento assinado + resposta da SEFAZ); se faltar, consulta a nota na SEFAZ.
+    let xmlCancelamento = String(resultado.xmlEvento ?? "");
+    if (nota.tipo === "nfe") {
+      xmlCancelamento = montarProcEventoNfe(resultado.xmlEventoEnviado, resultado.respostaXml);
+      if (!xmlCancelamento)
+        xmlCancelamento = await buscarCancelamentoNfe(nota.chave, ambiente).catch(() => "");
+    }
     await sql`
       update notas_fiscais
       set status = 'cancelada', cancelada_em = now(), cancelada_por = ${String(context.userId)},
-          justificativa_cancelamento = ${data.justificativa}, xml_cancelamento = ${resultado.xmlEvento ?? ""}
+          justificativa_cancelamento = ${data.justificativa}, xml_cancelamento = ${xmlCancelamento}
       where id = ${nota.id}
     `;
     return { ok: true };

@@ -36,6 +36,19 @@ if (total === 0) {
   mudou = true;
   console.log(`[corrigir-fiscal] namespace da NF-e corrigido em ${total} lugar(es).`);
 }
+// rev.52: o cancelamento da NF-e não devolvia o XML do evento; passa a devolver o evento assinado
+// e a resposta da SEFAZ, para o sistema montar o procEventoNFe (XML do cancelamento).
+const retornoCancel =
+  "  const responseText = await response.text();\n  return parseSefazEventoResponse(responseText);\n}\n__name(sendNfeCancelamento,";
+const retornoCancelCorrigido =
+  "  const responseText = await response.text();\n  return { ...parseSefazEventoResponse(responseText), xmlEventoEnviado: eventoXml, respostaXml: responseText };\n}\n__name(sendNfeCancelamento,";
+if (antes.includes(retornoCancel)) {
+  antes = antes.replace(retornoCancel, retornoCancelCorrigido);
+  mudou = true;
+  console.log("[corrigir-fiscal] cancelamento da NF-e devolve o XML do evento.");
+} else if (!antes.includes("xmlEventoEnviado: eventoXml")) {
+  console.log("[corrigir-fiscal] AVISO: não achei o retorno do cancelamento da NF-e.");
+}
 // rev.52: endereços da SVRS errados na biblioteca (eventos de cancelamento e consulta de protocolo).
 // Oficiais: .../ws/recepcaoevento/recepcaoevento4.asmx e .../ws/NfeConsulta/NfeConsulta4.asmx
 for (const [velho, novo] of [
