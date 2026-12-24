@@ -9,13 +9,31 @@ if (!existsSync(arquivo)) {
   console.log("[corrigir-fiscal] biblioteca fiscal não encontrada; nada a corrigir.");
   process.exit(0);
 }
-const antes = readFileSync(arquivo, "utf8");
+let antes = readFileSync(arquivo, "utf8");
+let mudou = false;
+
+// rev.51: a NF-e não levava o grupo infRespTec (responsável técnico), que a SEFAZ exige
+// ("Rejeição: Obrigatória as informações do responsável técnico"). Entra depois do infAdic, como manda o leiaute.
+const fimNfe = "</pag>${infAdicXml}</infNFe></NFe>`;";
+const fimNfeCorrigido =
+  "</pag>${infAdicXml}${config.responsavelTecnico ? `<infRespTec><CNPJ>${String(config.responsavelTecnico.cnpj).replace(/\\D/g, \"\")}</CNPJ><xContato>${String(config.responsavelTecnico.xContato).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\")}</xContato><email>${String(config.responsavelTecnico.email).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")}</email><fone>${String(config.responsavelTecnico.fone).replace(/\\D/g, \"\")}</fone></infRespTec>` : \"\"}</infNFe></NFe>`;";
+if (antes.includes(fimNfe)) {
+  antes = antes.split(fimNfe).join(fimNfeCorrigido);
+  mudou = true;
+  console.log("[corrigir-fiscal] responsável técnico incluído na NF-e.");
+} else if (antes.includes("<infRespTec><CNPJ>${String(config.responsavelTecnico")) {
+  console.log("[corrigir-fiscal] responsável técnico já incluído.");
+} else {
+  console.log("[corrigir-fiscal] AVISO: não achei o fim da NF-e para incluir o responsável técnico.");
+}
 const errado = 'wsdlNamespace: "http://www.portalfiscal.inf.br/nfe/wsdl/NfeAutorizacao4"';
 const certo = 'wsdlNamespace: "http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4"';
 const total = antes.split(errado).length - 1;
 if (total === 0) {
-  console.log("[corrigir-fiscal] já está correto.");
+  console.log("[corrigir-fiscal] namespace da NF-e já está correto.");
 } else {
-  writeFileSync(arquivo, antes.split(errado).join(certo));
+  antes = antes.split(errado).join(certo);
+  mudou = true;
   console.log(`[corrigir-fiscal] namespace da NF-e corrigido em ${total} lugar(es).`);
 }
+if (mudou) writeFileSync(arquivo, antes);
