@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createFiscalProvider } from "@adatechnology/fiscal-provider";
+import { createFiscalProvider, inutilizar, renderNfseNacionalDanfse } from "@adatechnology/fiscal-provider";
+import { gerarPDF, gerarPDFNFSe } from "@alexssmusica/node-pdf-nfe";
 import forge from "node-forge";
 import { SignedXml } from "xml-crypto";
 import { XMLParser } from "fast-xml-parser";
@@ -11,6 +12,7 @@ import { getSql } from "@/lib/db";
 import { num } from "@/lib/money";
 import { pode } from "@/lib/permissoes";
 import { caminhoCertificado, certificadoAusente } from "@/lib/certificado.functions";
+import { documentoValido } from "@/lib/documento";
 
 function digits$1(value) {
   return value.replace(/\D/g, "");
@@ -159,8 +161,9 @@ async function emitirNfseNacional(nota) {
   if (response.status === 201 || response.status === 200) {
     const json = JSON.parse(response.body);
     let numeroNota = numero;
+    let xmlNota = "";
     if (json.nfseXmlGZipB64) {
-      const xmlNota = new TextDecoder().decode(gunzipSync(Buffer.from(json.nfseXmlGZipB64, "base64")));
+      xmlNota = new TextDecoder().decode(gunzipSync(Buffer.from(json.nfseXmlGZipB64, "base64")));
       const parsed = new XMLParser({
         ignoreAttributes: false,
         removeNSPrefix: true,
@@ -171,6 +174,7 @@ async function emitirNfseNacional(nota) {
     return {
       numero: numeroNota,
       chave: json.chaveAcesso ?? "",
+      xml: xmlNota,
     };
   }
   throw new Error(
@@ -196,6 +200,82 @@ function payMethod(pagamento) {
   if (pagamento === "Dinheiro") return "cash";
   return "pix";
 }
+// rev.52: dados fiscais da empresa (reaproveitados na emissão, no cancelamento e na inutilização)
+function baseFiscal(emp) {
+  if (!emp || !String(emp.nome ?? "").trim())
+    throw new Error("Cadastre a empresa em Minha empresa antes de emitir a nota.");
+  const cnpj = digits(String(emp.cnpj ?? ""));
+  if (cnpj.length !== 14) throw new Error("CNPJ da empresa inválido.");
+  const ambiente = emp.ambiente === "producao" ? "producao" : "homologacao";
+  const base = {
+    environment: ambiente,
+    cnpj,
+    inscricaoEstadual: digits(String(emp.ie ?? "")),
+    razaoSocial: String(emp.nome),
+    uf: String(emp.uf || "TO"),
+    municipio: String(emp.municipio || "ARAGUAINA"),
+    cep: digits(String(emp.cep ?? "")),
+    logradouro: String(emp.logradouro || ""),
+    numero: String(emp.numero_end || "S/N"),
+    bairro: String(emp.bairro || ""),
+    crt: emp.crt === "2" || emp.crt === "3" ? emp.crt : "1",
+    ...cert(),
+  };
+  return { ambiente, base, cnpj };
+}
+function configNfe(emp, base, numeroNf) {
+  const config = {
+    ...base,
+    model: "nfe",
+    serie: String(emp.serie_nfe || "1").replace(/^0+/, "") || "1",
+    numeroNf,
+    codigoMunicipio: String(emp.codigo_municipio || "1702109"),
+    telefone: digits(String(emp.telefone ?? "")),
+    responsavelTecnico: {
+      cnpj: base.cnpj,
+      xContato: String(emp.nome).trim().slice(0, 60),
+      email: String(emp.email ?? "").trim(),
+      fone: digits(String(emp.telefone ?? "")),
+    },
+  };
+  if (!config.responsavelTecnico.email.includes("@") || config.responsavelTecnico.fone.length < 6)
+    throw new Error(
+      "Preencha e-mail e telefone em Minha empresa. A SEFAZ do Tocantins exige o responsável técnico.",
+    );
+  return config;
+}
+async function notaAtiva(sql, orcamentoId, tipo) {
+  const rows = await sql`
+    select id from notas_fiscais
+    where orcamento_id = ${String(orcamentoId)} and tipo = ${tipo} and status = 'autorizada'
+    limit 1
+  `;
+  return Boolean(rows[0]);
+}
+// rev.52: quem pode emitir/cancelar/baixar nota deste orçamento (mesmas regras da emissão)
+async function exigirAcessoNota(sql, userId, orcamentoId) {
+  const who = await sql`
+    select p.role, coalesce(g.permissoes, '') as permissoes
+    from profiles p
+    left join grupos g on g.id = p.grupo_id
+    where p.user_id = ${userId}
+  `;
+  if (!who[0]) throw new Error("Sessão sem perfil.");
+  if (!pode(who[0].role, who[0].permissoes || "", "orcamentos_nota"))
+    throw new Error("Seu usuário não tem acesso a esta ação.");
+  if (orcamentoId && who[0].role !== "admin" && who[0].role !== "superadmin") {
+    const dono = await sql`
+      select o.created_by::text as created_by, autor.grupo_id
+      from orcamentos o
+      left join profiles autor on autor.user_id = o.created_by
+      where o.id = ${orcamentoId}
+    `;
+    const meu = await sql`select grupo_id from profiles where user_id = ${userId}`;
+    const mesmoGrupo = meu[0]?.grupo_id && meu[0].grupo_id === dono[0]?.grupo_id;
+    const proprio = dono[0]?.created_by === String(userId);
+    if (!mesmoGrupo && !proprio) throw new Error("Esse orçamento é de outro grupo.");
+  }
+}
 export const emitirNota = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
@@ -210,27 +290,7 @@ export const emitirNota = createServerFn({ method: "POST" })
   })
   .handler(async ({ context, data }) => {
     const sql = await getSql();
-    const who = await sql`
-      select p.role, coalesce(g.permissoes, '') as permissoes
-      from profiles p
-      left join grupos g on g.id = p.grupo_id
-      where p.user_id = ${context.userId}
-    `;
-    if (!who[0]) throw new Error("Sessão sem perfil.");
-    if (!pode(who[0].role, who[0].permissoes || "", "orcamentos_nota"))
-      throw new Error("Seu usuário não tem acesso a esta ação.");
-    if (who[0].role !== "admin" && who[0].role !== "superadmin") {
-      const dono = await sql`
-        select o.created_by::text as created_by, autor.grupo_id
-        from orcamentos o
-        left join profiles autor on autor.user_id = o.created_by
-        where o.id = ${data.id}
-      `;
-      const meu = await sql`select grupo_id from profiles where user_id = ${context.userId}`;
-      const mesmoGrupo = meu[0]?.grupo_id && meu[0].grupo_id === dono[0]?.grupo_id;
-      const proprio = dono[0]?.created_by === String(context.userId);
-      if (!mesmoGrupo && !proprio) throw new Error("Esse orçamento é de outro grupo.");
-    }
+    await exigirAcessoNota(sql, context.userId, data.id);
     const row = (await sql`select * from orcamentos where id = ${data.id}`)[0];
     if (!row) throw new Error("Orçamento não encontrado.");
     if (String(row.status) !== "venda") throw new Error("Confirme a venda antes de emitir a nota.");
@@ -241,6 +301,8 @@ export const emitirNota = createServerFn({ method: "POST" })
     if (cnpj.length !== 14) throw new Error("CNPJ da empresa inválido.");
     const doc = digits(String(row.cliente_doc ?? ""));
     if (doc.length !== 11 && doc.length !== 14) throw new Error("Informe o CPF ou CNPJ do cliente.");
+    if (!documentoValido(doc))
+      throw new Error("CPF ou CNPJ do cliente inválido. Confira os números no orçamento.");
     const nomeCliente = String(row.cliente_nome ?? "").trim();
     if (!nomeCliente) throw new Error("Informe o nome do cliente.");
     const cliente = (
@@ -269,26 +331,11 @@ export const emitirNota = createServerFn({ method: "POST" })
       Math.round(itensServico.reduce((soma, item) => soma + valorItem(item), 0) * fator * 100) / 100;
     const totalProdutos = Math.round(brutoProdutos * fator * 100) / 100;
     const descontoProdutos = Math.round((brutoProdutos - totalProdutos) * 100) / 100;
-    const certificado = cert();
-    const ambiente = emp.ambiente === "producao" ? "producao" : "homologacao";
-    const base = {
-      environment: ambiente,
-      cnpj,
-      inscricaoEstadual: digits(String(emp.ie ?? "")),
-      razaoSocial: String(emp.nome),
-      uf: String(emp.uf || "TO"),
-      municipio: String(emp.municipio || "ARAGUAINA"),
-      cep: digits(String(emp.cep ?? "")),
-      logradouro: String(emp.logradouro || ""),
-      numero: String(emp.numero_end || "S/N"),
-      bairro: String(emp.bairro || ""),
-      crt: emp.crt === "2" || emp.crt === "3" ? emp.crt : "1",
-      ...certificado,
-    };
+    const { ambiente, base } = baseFiscal(emp);
     if (base.cep.length !== 8 || !base.logradouro || !base.bairro)
       throw new Error("Preencha CEP, logradouro e bairro em Minha empresa.");
     if (data.tipo === "nfse") {
-      if (String(row.nfse_numero ?? "")) throw new Error("Este orçamento já tem NFS-e.");
+      if (await notaAtiva(sql, data.id, "nfse")) throw new Error("Este orçamento já tem NFS-e.");
       const im = digits(String(emp.im ?? ""));
       if (!im) throw new Error("Informe a inscrição municipal em Minha empresa.");
       if (!itensServico.length || totalServicos <= 0)
@@ -318,6 +365,11 @@ export const emitirNota = createServerFn({ method: "POST" })
         update orcamentos set nfse_numero = ${nota.numero}, nfse_protocolo = ${nota.chave}, updated_at = now()
         where id = ${data.id}
       `;
+      // rev.52: guarda a nota com o XML autorizado
+      await sql`
+        insert into notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
+        values (${data.id}, 'nfse', ${ambiente}, ${nota.numero}, '1', ${nota.chave}, ${nota.chave}, ${nota.xml}, ${String(context.userId)})
+      `;
       return {
         tipo: "nfse",
         numero: nota.numero,
@@ -325,7 +377,7 @@ export const emitirNota = createServerFn({ method: "POST" })
         chave: nota.chave,
       };
     }
-    if (String(row.nfe_chave ?? "")) throw new Error("Este orçamento já tem NF-e.");
+    if (await notaAtiva(sql, data.id, "nfe")) throw new Error("Este orçamento já tem NF-e.");
     const cepCli = digits(String(cliente?.cep ?? ""));
     const logradouro = String(cliente?.endereco ?? "").trim();
     const numero = String(cliente?.numero ?? "").trim();
@@ -365,24 +417,7 @@ export const emitirNota = createServerFn({ method: "POST" })
       throw new Error("Não há produto no orçamento. Cadastre o item como produto, com NCM e CFOP.");
     // rev.49: o número só avança quando a SEFAZ autoriza (antes, cada recusa pulava um número)
     const seq = await sql`select proximo_nfe::int as n from empresa where id = 1`;
-    const config = {
-      ...base,
-      model: "nfe",
-      serie: String(emp.serie_nfe || "1").replace(/^0+/, "") || "1",
-      numeroNf: num(seq[0]?.n) || 1,
-      codigoMunicipio: String(emp.codigo_municipio || "1702109"),
-      telefone: digits(String(emp.telefone ?? "")),
-      responsavelTecnico: {
-        cnpj,
-        xContato: String(emp.nome).trim().slice(0, 60),
-        email: String(emp.email ?? "").trim(),
-        fone: digits(String(emp.telefone ?? "")),
-      },
-    };
-    if (!config.responsavelTecnico.email.includes("@") || config.responsavelTecnico.fone.length < 6)
-      throw new Error(
-        "Preencha e-mail e telefone em Minha empresa. A SEFAZ do Tocantins exige o responsável técnico.",
-      );
+    const config = configNfe(emp, base, num(seq[0]?.n) || 1);
     const result = await createFiscalProvider(config).emit({
       referenceId: data.id,
       items,
@@ -439,10 +474,327 @@ export const emitirNota = createServerFn({ method: "POST" })
       set nfe_chave = ${result.chaveAcesso ?? ""}, nfe_protocolo = ${result.protocolo ?? ""}, nfe_numero = ${numeroNf}, updated_at = now()
       where id = ${data.id}
     `;
+    // rev.52: guarda a nota com o XML autorizado (nfeProc)
+    await sql`
+      insert into notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
+      values (${data.id}, 'nfe', ${ambiente}, ${numeroNf}, ${config.serie}, ${result.chaveAcesso ?? ""},
+              ${result.protocolo ?? ""}, ${result.xmlAutorizado ?? ""}, ${String(context.userId)})
+    `;
     return {
       tipo: "nfe",
       numero: numeroNf,
       protocolo: result.protocolo ?? "",
       chave: result.chaveAcesso ?? "",
     };
+  });
+
+// ---------------------------------------------------------------------------------------------
+// rev.52: notas do orçamento (XML e PDF), cancelamento e inutilização de numeração.
+
+const urlSefin = (ambiente) =>
+  ambiente === "producao"
+    ? "https://sefin.nfse.gov.br/SefinNacional"
+    : "https://sefin.producaorestrita.nfse.gov.br/SefinNacional";
+
+function getJson(url, key, certPem) {
+  return new Promise((resolve, reject) => {
+    const req = nodeHTTPS.request(
+      url,
+      { method: "GET", key, cert: certPem, headers: { Accept: "application/json" } },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** Busca na Sefin o XML de uma NFS-e já autorizada (para notas emitidas antes de o sistema guardar o XML). */
+async function buscarXmlNfse(chave, ambiente) {
+  const { key, cert: certPem } = certificate();
+  const resposta = await getJson(`${urlSefin(ambiente)}/nfse/${encodeURIComponent(chave)}`, key, certPem);
+  if (resposta.status !== 200) throw new Error(mensagemErro(resposta.body) || "A NFS-e não foi encontrada.");
+  const json = JSON.parse(resposta.body);
+  if (!json.nfseXmlGZipB64) throw new Error("A Sefin não devolveu o XML da NFS-e.");
+  return new TextDecoder().decode(gunzipSync(Buffer.from(json.nfseXmlGZipB64, "base64")));
+}
+
+function caminhoLogoPadrao() {
+  const raiz = process.cwd();
+  return [
+    `${raiz}/pronto/public/padrao/logo-pdf.png`,
+    `${raiz}/.output/public/padrao/logo-pdf.png`,
+    `${raiz}/public/padrao/logo-pdf.png`,
+  ].find((caminho) => existsSync(caminho));
+}
+
+/** Logo do PDF: a do Tema (Configuração › Temas › Logo do PDF) ou a padrão do sistema. */
+async function logoDoPdf(sql) {
+  const emp = (await sql`select logo from empresa where id = 1`)[0];
+  const dataUrl = String(emp?.logo ?? "");
+  const achado = dataUrl.match(/^data:image\/(png|jpe?g);base64,(.+)$/);
+  if (achado) {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const pasta = mkdtempSync(`${tmpdir()}/logo-`);
+    const arquivo = `${pasta}/logo.${achado[1] === "png" ? "png" : "jpg"}`;
+    writeFileSync(arquivo, Buffer.from(achado[2], "base64"));
+    return arquivo;
+  }
+  return caminhoLogoPadrao();
+}
+
+function pdfParaBuffer(doc) {
+  return new Promise((resolve, reject) => {
+    const partes = [];
+    doc.on("data", (parte) => partes.push(parte));
+    doc.on("end", () => resolve(Buffer.concat(partes)));
+    doc.on("error", reject);
+  });
+}
+
+async function notaDoUsuario(sql, userId, notaId) {
+  const nota = (await sql`select * from notas_fiscais where id = ${notaId}`)[0];
+  if (!nota) throw new Error("Nota não encontrada.");
+  await exigirAcessoNota(sql, userId, nota.orcamento_id);
+  return nota;
+}
+
+export const listarNotas = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: String(input?.id ?? "").trim() }))
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    await exigirAcessoNota(sql, context.userId, data.id);
+    const rows = await sql`
+      select id, tipo, ambiente, numero, serie, chave, status, (xml <> '') as tem_xml, created_at, cancelada_em,
+             justificativa_cancelamento
+      from notas_fiscais where orcamento_id = ${data.id} order by created_at
+    `;
+    return rows.map((row) => ({
+      id: String(row.id),
+      tipo: row.tipo,
+      ambiente: row.ambiente,
+      numero: String(row.numero ?? ""),
+      serie: String(row.serie ?? ""),
+      chave: String(row.chave ?? ""),
+      status: row.status,
+      temXml: Boolean(row.tem_xml),
+      emitidaEm: row.created_at ? new Date(row.created_at).toISOString() : "",
+      canceladaEm: row.cancelada_em ? new Date(row.cancelada_em).toISOString() : "",
+      justificativa: String(row.justificativa_cancelamento ?? ""),
+    }));
+  });
+
+export const baixarNota = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const formato = ["xml", "pdf", "xml-cancelamento"].includes(input?.formato) ? input.formato : "";
+    if (!formato) throw new Error("Escolha XML ou PDF.");
+    return { notaId: String(input?.notaId ?? "").trim(), formato };
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const nota = await notaDoUsuario(sql, context.userId, data.notaId);
+    const nomeBase = `${nota.tipo === "nfe" ? "NF-e" : "NFS-e"}-${nota.numero}`;
+    if (data.formato === "xml-cancelamento") {
+      if (!nota.xml_cancelamento) throw new Error("Esta nota não tem XML de cancelamento.");
+      return {
+        nome: `${nomeBase}-cancelamento.xml`,
+        tipo: "application/xml",
+        base64: Buffer.from(nota.xml_cancelamento, "utf8").toString("base64"),
+      };
+    }
+    let xml = String(nota.xml ?? "");
+    if (!xml && nota.tipo === "nfse" && nota.chave) {
+      xml = await buscarXmlNfse(nota.chave, nota.ambiente);
+      await sql`update notas_fiscais set xml = ${xml} where id = ${nota.id}`;
+    }
+    if (!xml)
+      throw new Error(
+        "O XML desta NF-e não foi guardado (ela foi emitida antes desta versão). Consulte pela chave no portal da NF-e.",
+      );
+    if (data.formato === "xml")
+      return {
+        nome: `${nomeBase}.xml`,
+        tipo: "application/xml",
+        base64: Buffer.from(xml, "utf8").toString("base64"),
+      };
+    const cancelada = nota.status === "cancelada";
+    let pdf;
+    if (nota.tipo === "nfe") {
+      pdf = await pdfParaBuffer(await gerarPDF(xml, { pathLogo: await logoDoPdf(sql), cancelada }));
+    } else if (cancelada) {
+      // DANFSe com o carimbo CANCELADA (o XML autorizado não traz o cancelamento)
+      const caminho = await logoDoPdf(sql);
+      const resultado = await renderNfseNacionalDanfse({
+        xml,
+        cancelled: true,
+        logo: caminho ? readFileSync(caminho) : null,
+        notice: "Gerado pelo sistema a partir do XML autorizado da NFS-e.",
+      });
+      pdf = resultado.bytes;
+    } else {
+      pdf = await pdfParaBuffer(await gerarPDFNFSe(xml, {}));
+    }
+    return { nome: `${nomeBase}.pdf`, tipo: "application/pdf", base64: Buffer.from(pdf).toString("base64") };
+  });
+
+export const cancelarNota = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const justificativa = String(input?.justificativa ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 255);
+    if (justificativa.length < 15) throw new Error("A justificativa precisa ter pelo menos 15 letras.");
+    const motivo = ["1", "2", "9"].includes(String(input?.motivo)) ? String(input.motivo) : "1";
+    return { notaId: String(input?.notaId ?? "").trim(), justificativa, motivo };
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const nota = await notaDoUsuario(sql, context.userId, data.notaId);
+    if (nota.status === "cancelada") throw new Error("Esta nota já está cancelada.");
+    if (!nota.chave) throw new Error("A nota não tem chave de acesso guardada; cancele pelo portal.");
+    const emp = (await sql`select * from empresa where id = 1`)[0];
+    const { base } = baseFiscal(emp);
+    const ambiente = nota.ambiente === "producao" ? "producao" : "homologacao";
+    let resultado;
+    if (nota.tipo === "nfe") {
+      if (!nota.protocolo) throw new Error("A NF-e não tem o protocolo de autorização guardado.");
+      const config = { ...configNfe(emp, { ...base, environment: ambiente }, Number(nota.numero) || 1) };
+      resultado = await createFiscalProvider(config).cancel({
+        chaveAcesso: nota.chave,
+        protocolo: nota.protocolo,
+        justificativa: data.justificativa,
+        config,
+      });
+    } else {
+      const config = {
+        model: "nfse-nacional",
+        environment: ambiente,
+        cnpj: base.cnpj,
+        certificadoBase64: base.certificadoBase64,
+        certificadoSenha: base.certificadoSenha,
+        codigoMunicipioEmissor: String(emp.codigo_municipio || "1702109"),
+        opcaoSimplesNacional: "2",
+      };
+      resultado = await createFiscalProvider(config).cancel({
+        chaveAcesso: nota.chave,
+        justificativa: data.justificativa,
+        codigoCancelamento: data.motivo,
+        config,
+      });
+    }
+    if (!resultado.success) {
+      const bruta = typeof resultado.rawResponse === "string" ? resultado.rawResponse : "";
+      console.error(
+        "[nota] cancelamento recusado",
+        resultado.errorCode,
+        resultado.errorMessage,
+        bruta.slice(0, 2000),
+      );
+      throw new Error(
+        [resultado.errorCode, resultado.errorHint || resultado.errorMessage || "O cancelamento foi recusado."]
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    await sql`
+      update notas_fiscais
+      set status = 'cancelada', cancelada_em = now(), cancelada_por = ${String(context.userId)},
+          justificativa_cancelamento = ${data.justificativa}, xml_cancelamento = ${resultado.xmlEvento ?? ""}
+      where id = ${nota.id}
+    `;
+    return { ok: true };
+  });
+
+export const listarInutilizacoes = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await getSql();
+    await exigirAcessoNota(sql, context.userId, "");
+    const emp = (await sql`select proximo_nfe, serie_nfe, ambiente from empresa where id = 1`)[0];
+    const rows = await sql`
+      select id, ambiente, serie, numero_inicial, numero_final, justificativa, protocolo, created_at
+      from inutilizacoes order by created_at desc limit 50
+    `;
+    return {
+      proximoNfe: Number(emp?.proximo_nfe ?? 1),
+      serie: String(emp?.serie_nfe || "1").replace(/^0+/, "") || "1",
+      ambiente: emp?.ambiente === "producao" ? "producao" : "homologacao",
+      lista: rows.map((row) => ({
+        id: String(row.id),
+        ambiente: row.ambiente,
+        serie: String(row.serie),
+        inicio: Number(row.numero_inicial),
+        fim: Number(row.numero_final),
+        justificativa: String(row.justificativa),
+        protocolo: String(row.protocolo ?? ""),
+        feitaEm: row.created_at ? new Date(row.created_at).toISOString() : "",
+      })),
+    };
+  });
+
+export const inutilizarNfe = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const inicio = Math.trunc(Number(input?.inicio));
+    const fim = Math.trunc(Number(input?.fim || input?.inicio));
+    if (!(inicio >= 1) || !(fim >= inicio))
+      throw new Error("Informe o número inicial e o final (igual ou maior).");
+    if (fim - inicio > 999) throw new Error("Inutilize no máximo 1.000 números por vez.");
+    const justificativa = String(input?.justificativa ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 255);
+    if (justificativa.length < 15) throw new Error("A justificativa precisa ter pelo menos 15 letras.");
+    return { inicio, fim, justificativa };
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    await exigirAcessoNota(sql, context.userId, "");
+    const emp = (await sql`select * from empresa where id = 1`)[0];
+    const { ambiente, base } = baseFiscal(emp);
+    const config = configNfe(emp, base, data.inicio);
+    const usados = await sql`
+      select numero from notas_fiscais
+      where tipo = 'nfe' and ambiente = ${ambiente} and serie = ${config.serie}
+        and numero ~ '^[0-9]+$' and numero::int between ${data.inicio} and ${data.fim}
+    `;
+    if (usados[0]) throw new Error(`O número ${usados[0].numero} já foi usado por uma NF-e emitida.`);
+    const resultado = await inutilizar({
+      serie: config.serie,
+      numeroInicial: data.inicio,
+      numeroFinal: data.fim,
+      justificativa: data.justificativa,
+      config,
+    });
+    if (!resultado.success) {
+      const bruta = typeof resultado.rawResponse === "string" ? resultado.rawResponse : "";
+      console.error(
+        "[nfe] inutilização recusada",
+        resultado.errorCode,
+        resultado.errorMessage,
+        bruta.slice(0, 2000),
+      );
+      throw new Error(
+        [resultado.errorCode, resultado.errorHint || resultado.errorMessage || "A inutilização foi recusada."]
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    await sql`
+      insert into inutilizacoes (ambiente, serie, numero_inicial, numero_final, justificativa, protocolo, xml, feita_por)
+      values (${ambiente}, ${config.serie}, ${data.inicio}, ${data.fim}, ${data.justificativa},
+              ${resultado.protocolo ?? ""}, ${resultado.xmlEvento ?? resultado.xmlAutorizado ?? ""}, ${String(context.userId)})
+    `;
+    // se a faixa inutilizada é a próxima numeração, o sistema pula para depois dela
+    await sql`update empresa set proximo_nfe = ${data.fim + 1} where id = 1 and proximo_nfe between ${data.inicio} and ${data.fim}`;
+    return { ok: true, protocolo: resultado.protocolo ?? "" };
   });

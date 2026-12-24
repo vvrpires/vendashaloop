@@ -5,6 +5,8 @@ import { salvarCertificado, statusCertificado } from "@/lib/certificado.function
 import { pode } from "@/lib/permissoes";
 import { ensureProfile, getEmpresa, saveEmpresa } from "@/lib/vendas.functions";
 import { buscarCep, caixaAlta, mascaraCep, mascaraCnpj, mascaraTelefone, soDigitos } from "@/lib/mascaras";
+import { avisoDocumento } from "@/lib/documento";
+import { inutilizarNfe, listarInutilizacoes } from "@/lib/nfe.functions";
 
 export function EmpresaPage() {
   const [form, setForm] = useState(null);
@@ -98,6 +100,9 @@ export function EmpresaPage() {
                     })
                   }
                 />
+                {avisoDocumento(form.cnpj) ? (
+                  <span className="text-xs text-danger">{avisoDocumento(form.cnpj)}</span>
+                ) : null}
               </Field>
               <Field label="Telefone">
                 <TextInput
@@ -306,6 +311,7 @@ export function EmpresaPage() {
           </Card>
           {dono ? <CertificadoCard /> : null}
           {dono ? <BancoCard /> : null}
+          <InutilizarCard />
         </>
       ) : null}
     </div>
@@ -456,6 +462,105 @@ function BancoCard() {
           {busy ? "Testando conexão..." : "Salvar banco"}
         </Button>
       </form>
+    </Card>
+  );
+}
+
+// rev.52: inutilização de números da NF-e que foram pulados e nunca serão usados
+function InutilizarCard() {
+  const [dados, setDados] = useState(null);
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [justificativa, setJustificativa] = useState("");
+  const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [busy, setBusy] = useState(false);
+  function carregar() {
+    listarInutilizacoes()
+      .then(setDados)
+      .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível carregar."));
+  }
+  useEffect(carregar, []);
+  async function onSubmit(event) {
+    event.preventDefault();
+    setErro("");
+    setAviso("");
+    const faixa = fim && fim !== inicio ? `${inicio} a ${fim}` : inicio;
+    if (!confirm(`Inutilizar a NF-e ${faixa} na SEFAZ? Isso não pode ser desfeito.`)) return;
+    setBusy(true);
+    try {
+      const r = await inutilizarNfe({ data: { inicio, fim: fim || inicio, justificativa } });
+      setAviso(`Numeração inutilizada. Protocolo ${r.protocolo || "-"}.`);
+      setInicio("");
+      setFim("");
+      setJustificativa("");
+      carregar();
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "A inutilização falhou.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card>
+      <p className="font-semibold">Inutilizar numeração da NF-e</p>
+      <p className="mt-1 text-xs text-muted">
+        Use quando um número de NF-e foi pulado e não vai ser emitido. A SEFAZ registra a inutilização; não
+        pode ser desfeita. {dados ? `Série ${dados.serie} · próxima NF-e: ${dados.proximoNfe}.` : ""}
+      </p>
+      <form className="mt-3 grid gap-3 sm:grid-cols-4" onSubmit={onSubmit}>
+        <Field label="Do número">
+          <TextInput
+            inputMode="numeric"
+            value={inicio}
+            onChange={(e) => setInicio(soDigitos(e.target.value))}
+            required
+          />
+        </Field>
+        <Field label="Até o número">
+          <TextInput
+            inputMode="numeric"
+            value={fim}
+            placeholder="Igual ao inicial"
+            onChange={(e) => setFim(soDigitos(e.target.value))}
+          />
+        </Field>
+        <div className="sm:col-span-2">
+          <Field label="Justificativa (mínimo 15 letras)">
+            <TextInput
+              value={justificativa}
+              maxLength={255}
+              onChange={(e) => setJustificativa(e.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="sm:col-span-4">
+          <Button type="submit" disabled={busy || !inicio || justificativa.trim().length < 15}>
+            {busy ? "Enviando..." : "Inutilizar"}
+          </Button>
+        </div>
+      </form>
+      {erro ? <p className="mt-2 text-sm text-danger">{erro}</p> : null}
+      {aviso ? <p className="mt-2 text-sm text-ok">{aviso}</p> : null}
+      {dados?.lista?.length ? (
+        <ul className="mt-3 divide-y divide-line text-sm">
+          {dados.lista.map((item) => (
+            <li key={item.id} className="py-2">
+              <span className="font-semibold">
+                Série {item.serie}, nº{" "}
+                {item.inicio === item.fim ? item.inicio : `${item.inicio} a ${item.fim}`}
+              </span>
+              <span className="text-muted">
+                {" "}
+                · {new Date(item.feitaEm).toLocaleString("pt-BR")} ·{" "}
+                {item.ambiente === "producao" ? "Produção" : "Homologação"} · protocolo{" "}
+                {item.protocolo || "-"}
+              </span>
+              <p className="text-xs text-muted">{item.justificativa}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </Card>
   );
 }

@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { caixaAlta, mascaraDocumento, mascaraTelefone } from "@/lib/mascaras";
+import { avisoDocumento } from "@/lib/documento";
+import { NotasFiscais } from "@/components/notas-fiscais";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, Field, SelectInput, TextArea, TextInput } from "@/components/ui";
 import { addDays, brl, formatDate, todayIso } from "@/lib/money";
@@ -99,6 +101,7 @@ export function OrcamentosPage() {
   const [osNumero, setOsNumero] = useState("");
   const [nfeNumero, setNfeNumero] = useState("");
   const [nfseNumero, setNfseNumero] = useState("");
+  const [versaoNotas, setVersaoNotas] = useState(0);
   const [emitindo, setEmitindo] = useState("");
   const [aviso, setAviso] = useState("");
   const [filter, setFilter] = useState("");
@@ -239,6 +242,7 @@ export function OrcamentosPage() {
       if (tipo === "nfe") setNfeNumero(nota.numero);
       else setNfseNumero(nota.numero);
       setAviso(`${tipo === "nfe" ? "NF-e" : "NFS-e"} autorizada. Número ${nota.numero}.`);
+      setVersaoNotas((v) => v + 1);
     } catch (err) {
       const message =
         err instanceof Error
@@ -508,6 +512,9 @@ export function OrcamentosPage() {
                     })
                   }
                 />
+                {avisoDocumento(draft.clienteDoc) ? (
+                  <span className="text-xs text-danger">{avisoDocumento(draft.clienteDoc)}</span>
+                ) : null}
               </Field>
               <Field label="Telefone">
                 <TextInput
@@ -850,33 +857,15 @@ export function OrcamentosPage() {
               <Button variant="ghost" type="button" onClick={() => setDraft(null)}>
                 Voltar
               </Button>
-              {acesso.nota && draft.status === "venda" ? (
-                <Button
-                  type="button"
-                  disabled={emitindo !== ""}
-                  onClick={() => {
-                    emitir("nfse");
-                  }}
-                >
-                  {emitindo === "nfse"
-                    ? "Emitindo NFS-e..."
-                    : nfseNumero
-                      ? `NFS-e ${nfseNumero}`
-                      : "Emitir NFS-e"}
-                </Button>
-              ) : null}
-              {acesso.nota && draft.status === "venda" ? (
-                <Button
-                  type="button"
-                  disabled={emitindo !== ""}
-                  onClick={() => {
-                    emitir("nfe");
-                  }}
-                >
-                  {emitindo === "nfe" ? "Emitindo NF-e..." : nfeNumero ? `NF-e ${nfeNumero}` : "Emitir NF-e"}
-                </Button>
-              ) : null}
             </div>
+            {acesso.nota && draft.status === "venda" ? (
+              <NotasFiscais
+                orcamentoId={draft.id}
+                emitindo={emitindo}
+                versao={versaoNotas}
+                onEmitir={(tipo) => emitir(tipo)}
+              />
+            ) : null}
             {aviso ? <p className="mt-3 text-sm text-[#00a8ff]">{aviso}</p> : null}
           </Card>
           {empresa ? (

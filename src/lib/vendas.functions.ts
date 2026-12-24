@@ -6,6 +6,7 @@ import { num } from "@/lib/money";
 import { PERMISSOES, pode } from "@/lib/permissoes";
 import { NOMES_MODELOS } from "@/lib/modelos-tema";
 import { minutosValidos } from "@/lib/tempo-sessao";
+import { cnpjValido, documentoValido } from "@/lib/documento";
 
 const ADMIN_EMAIL = "admin@haloop.com.br";
 const ADMIN_PASSWORD = "admin";
@@ -478,7 +479,12 @@ export const saveEmpresa = createServerFn({ method: "POST" })
     return {
       ...emptyEmpresa(),
       nome,
-      cnpj: clip(row.cnpj, 24),
+      cnpj: (() => {
+        const cnpj = clip(row.cnpj, 24);
+        // rev.52: confere os dígitos do CNPJ da empresa
+        if (cnpj && !cnpjValido(cnpj)) throw new Error("CNPJ da empresa inválido. Confira os números.");
+        return cnpj;
+      })(),
       telefone: clip(row.telefone, 32),
       email: clip(row.email, 120),
       local: alta(row.local, 160),
@@ -608,6 +614,9 @@ export const saveCliente = createServerFn({ method: "POST" })
     const alta = (valor, max) => clip(valor, max).toLocaleUpperCase("pt-BR");
     const nome = alta(row.nome, 140);
     if (!nome) throw new Error("Informe o nome do cliente.");
+    // rev.52: confere os dígitos do CPF/CNPJ
+    if (!documentoValido(clip(row.documento, 32)))
+      throw new Error("CPF ou CNPJ do cliente inválido. Confira os números.");
     return {
       id: clip(row.id, 80),
       nome,
@@ -752,7 +761,12 @@ function readOrcInput(input, requireId) {
     validade: Math.min(365, Math.max(1, Math.round(num(row.validade) || 15))),
     status: asStatus(row.status),
     clienteNome: clip(row.clienteNome, 140),
-    clienteDoc: clip(row.clienteDoc, 32),
+    clienteDoc: (() => {
+      const doc = clip(row.clienteDoc, 32);
+      // rev.52: confere os dígitos do CPF/CNPJ do cliente no orçamento
+      if (!documentoValido(doc)) throw new Error("CPF ou CNPJ do cliente inválido. Confira os números.");
+      return doc;
+    })(),
     clienteTelefone: clip(row.clienteTelefone, 32),
     clienteEmail: clip(row.clienteEmail, 120),
     clienteEndereco: clip(row.clienteEndereco, 200),

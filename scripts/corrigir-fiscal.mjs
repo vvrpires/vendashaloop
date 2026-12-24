@@ -16,7 +16,7 @@ let mudou = false;
 // ("Rejeição: Obrigatória as informações do responsável técnico"). Entra depois do infAdic, como manda o leiaute.
 const fimNfe = "</pag>${infAdicXml}</infNFe></NFe>`;";
 const fimNfeCorrigido =
-  "</pag>${infAdicXml}${config.responsavelTecnico ? `<infRespTec><CNPJ>${String(config.responsavelTecnico.cnpj).replace(/\\D/g, \"\")}</CNPJ><xContato>${String(config.responsavelTecnico.xContato).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\")}</xContato><email>${String(config.responsavelTecnico.email).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")}</email><fone>${String(config.responsavelTecnico.fone).replace(/\\D/g, \"\")}</fone></infRespTec>` : \"\"}</infNFe></NFe>`;";
+  '</pag>${infAdicXml}${config.responsavelTecnico ? `<infRespTec><CNPJ>${String(config.responsavelTecnico.cnpj).replace(/\\D/g, "")}</CNPJ><xContato>${String(config.responsavelTecnico.xContato).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</xContato><email>${String(config.responsavelTecnico.email).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</email><fone>${String(config.responsavelTecnico.fone).replace(/\\D/g, "")}</fone></infRespTec>` : ""}</infNFe></NFe>`;';
 if (antes.includes(fimNfe)) {
   antes = antes.split(fimNfe).join(fimNfeCorrigido);
   mudou = true;
@@ -35,5 +35,23 @@ if (total === 0) {
   antes = antes.split(errado).join(certo);
   mudou = true;
   console.log(`[corrigir-fiscal] namespace da NF-e corrigido em ${total} lugar(es).`);
+}
+// rev.52: endereços da SVRS errados na biblioteca (eventos de cancelamento e consulta de protocolo).
+// Oficiais: .../ws/recepcaoevento/recepcaoevento4.asmx e .../ws/NfeConsulta/NfeConsulta4.asmx
+for (const [velho, novo] of [
+  [
+    "svrs.rs.gov.br/ws/RecepcaoEvento/Recepcionamento.asmx",
+    "svrs.rs.gov.br/ws/recepcaoevento/recepcaoevento4.asmx",
+  ],
+  ["svrs.rs.gov.br/ws/NfeConsulta/NfeConsultaNDD.asmx", "svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx"],
+]) {
+  const vezes = antes.split(velho).length - 1;
+  if (vezes > 0) {
+    antes = antes.split(velho).join(novo);
+    mudou = true;
+    console.log(
+      `[corrigir-fiscal] endereço da SVRS corrigido (${novo.split("/").pop()}) em ${vezes} lugar(es).`,
+    );
+  }
 }
 if (mudou) writeFileSync(arquivo, antes);

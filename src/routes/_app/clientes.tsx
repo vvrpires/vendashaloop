@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { avisoDocumento } from "@/lib/documento";
 import { useEffect, useState } from "react";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import {
@@ -99,6 +100,9 @@ export function ClientesPage() {
               placeholder="000.000.000-00 ou 00.000.000/0000-00"
               onChange={(e) => alterar("documento", mascaraDocumento(e.target.value))}
             />
+            {avisoDocumento(form.documento) ? (
+              <span className="text-xs text-danger">{avisoDocumento(form.documento)}</span>
+            ) : null}
           </Field>
           <Field label="Telefone">
             <TextInput

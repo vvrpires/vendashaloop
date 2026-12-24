@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@adatechnology/fiscal-provider": "^0.11.0",
+    "@alexssmusica/node-pdf-nfe": "^1.5.0",
     "@electric-sql/pglite": "^0.5.4",
     "@hookform/resolvers": "^5.7.0",
     "@radix-ui/react-accordion": "^1.2.12",

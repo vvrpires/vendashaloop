@@ -175,6 +175,9 @@ export default defineConfig(({ command, isPreview }) => ({
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            // rev.52: as bibliotecas de PDF (pdfkit) leem arquivos de dados e fontes do próprio pacote;
+            // ficam fora do bundle e são copiadas inteiras para .output/server/node_modules.
+            traceDeps: ["@alexssmusica/node-pdf-nfe*", "@adatechnology/fiscal-provider*", "pdfkit*"],
           }),
         ]
       : []),
