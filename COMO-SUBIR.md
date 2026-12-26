@@ -1,10 +1,10 @@
-# Haloop Vendas: instalação do zero (rev.39)
+# Haloop Vendas: instalação do zero e atualização (rev.53)
 
 Passo a passo para colocar o sistema num servidor novo, por exemplo para um cliente novo.
 Cada cliente tem o próprio servidor (ou pasta) e o próprio banco no Supabase.
 
-> Servidor que **já roda** o Haloop Vendas: não use este guia. Use o pacote de atualização
-> (`haloop-vendas-rev38.zip` + `bash atualizar.sh`).
+> Servidor que **já roda** o Haloop Vendas: use o **`atualizar.sh`** (veja "Atualizar" abaixo),
+> não o `instalar.sh`.
 
 O que você vai precisar:
 - um servidor Ubuntu 22.04 ou 24.04 (ex.: Oracle Cloud), com acesso SSH (PuTTY/WinSCP);
@@ -49,10 +49,32 @@ No modo IP não há cadeado: o tráfego não é criptografado. Use só dentro da
 4. Aguarde a mensagem **"Haloop Vendas pronto!"** (de 10 a 20 minutos) e siga para a **Parte 8**.
 5. Apague a cópia temporária da pasta enviada.
 
-### Rodar de novo
-Se o servidor já tem o Haloop Vendas, o script pergunta se deve **atualizar e refazer o acesso**.
-Ele mantém o banco, a chave secreta e a senha do certificado, guarda a versão anterior em
-`revisoes/` e permite trocar de IP para domínio (ou o contrário).
+### Atualizar (servidor que já tem o sistema)
+1. Baixe o ZIP do GitHub (**Code › Download ZIP**) e envie a pasta (ex.: `vendashaloop-main`)
+   para `/home/ubuntu` pelo WinSCP, apagando antes a pasta antiga de mesmo nome.
+2. No PuTTY:
+   ```sh
+   cd /home/ubuntu/vendashaloop-main
+   bash atualizar.sh
+   ```
+   Ele mostra a versão instalada e a nova e pede só a confirmação (**s**).
+3. O `atualizar.sh`:
+   - guarda a versão atual em `revisoes/antes-<data>.tgz` (e uma cópia do `.env`);
+   - copia os arquivos novos sem mexer no `.env`, no certificado e no endereço de acesso;
+   - compila numa pasta separada: **se a compilação falhar, o sistema antigo continua no ar**;
+   - aplica as mudanças do banco, troca de versão e reinicia;
+   - **se a versão nova não subir, volta sozinho para a anterior**.
+4. No navegador, aperte **Ctrl + F5**.
+
+Para voltar à versão anterior depois de atualizar:
+```sh
+bash /opt/haloop-vendas/atualizar.sh --voltar
+```
+
+### Rodar o instalar.sh de novo
+Só para **refazer a instalação e o acesso** (ex.: trocar de IP para domínio). Ele avisa que o
+sistema já está instalado, mantém o banco, a chave secreta e a senha do certificado e guarda a
+versão anterior em `revisoes/`.
 
 ### Se a porta estiver ocupada
 - **Modo domínio:** o script para e mostra qual programa usa a porta 80/443 (ex.: `apache2`).

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # =====================================================================
-#  Haloop Vendas - instalação automática (rev.39)
+#  Haloop Vendas - instalação do zero (rev.53)
+#
+#  Para ATUALIZAR um servidor que já tem o sistema, use o atualizar.sh.
 #
 #  Uso (no servidor, como usuário normal, ex.: ubuntu):
 #     cd ~/vendashaloop-main          (ou a pasta haloop-vendas do zip)
@@ -17,8 +19,9 @@
 #     MODO=dominio DOMINIO=vendas.cliente.com.br DATABASE_URL='postgresql://...' bash instalar.sh
 #     MODO=ip IP=192.168.0.10 DATABASE_URL='postgresql://...' bash instalar.sh
 #
-#  Pode rodar de novo num servidor já instalado: ele atualiza o sistema e
-#  refaz o acesso, mantendo o banco, a chave secreta e o certificado.
+#  Num servidor já instalado ele avisa para usar o atualizar.sh. Só rode o
+#  instalar.sh de novo para refazer o acesso (trocar domínio/IP); o banco,
+#  a chave secreta e o certificado são mantidos.
 #
 #  Funciona em Ubuntu 22.04/24.04 e Debian 12/13, com o zip completo ou
 #  com o download do GitHub (vendashaloop-main).
@@ -53,8 +56,10 @@ sudo -v || erro "Não consegui usar o sudo."
 
 REINSTALAR=nao
 if [ -f "$APP/.env" ]; then
-  echo "Já existe uma instalação em $APP."
-  read -rp "Atualizar o sistema e refazer a configuração de acesso? O banco, a chave e o certificado são mantidos. [s/N] " r
+  echo "O Haloop Vendas já está instalado em $APP."
+  echo "  Para só ATUALIZAR o sistema, use:   bash atualizar.sh"
+  echo "  Continue aqui apenas para refazer a instalação e o acesso (ex.: trocar domínio/IP)."
+  read -rp "Refazer a instalação e o acesso? O banco, a chave e o certificado são mantidos. [s/N] " r
   [[ "$r" =~ ^[sS] ]] || { echo "Nada foi alterado."; exit 0; }
   REINSTALAR=sim
 fi
@@ -176,6 +181,7 @@ if [ "$ORIGEM" != "$APP" ]; then
   sudo tar -C "$ORIGEM" --exclude=./.env --exclude='./certificado.*' --exclude=./node_modules --exclude=./.git -cf - . | sudo tar -C "$APP" -xf -
 fi
 sudo chown -R "$EU":"$EU" "$APP"
+chmod +x "$APP/iniciar.sh" "$APP/atualizar.sh" 2>/dev/null || true
 chmod +x "$APP/iniciar.sh"
 mkdir -p "$APP/revisoes"
 ok "arquivos em $APP"
@@ -291,4 +297,5 @@ if [ "$REINSTALAR" = "nao" ]; then
   echo " Senha:    admin   (troque em Minha conta no primeiro acesso)"
 fi
 [ "$MODO" = "ip" ] && echo " Sem HTTPS: use só na rede interna (ou pela VPN)."
+echo " Próximas atualizações:  bash atualizar.sh  (na pasta nova baixada do GitHub)"
 printf '\033[1;32m========================================================\033[0m\n'

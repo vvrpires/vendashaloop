@@ -3,7 +3,7 @@
 Sistema web de orçamentos e vendas com emissão de NF-e e NFS-e, feito para revenda:
 cada cliente tem a própria instalação (servidor e banco Supabase).
 
-**Versão atual:** rev.52
+**Versão atual:** rev.53
 
 ## Tecnologia
 - TanStack Start (React 19 + Vite + Nitro), Tailwind CSS 4
@@ -17,9 +17,10 @@ cada cliente tem a própria instalação (servidor e banco Supabase).
 | `src/routes/_app/` | Telas: painel, orçamentos, clientes, catálogo, relatórios, usuários, tema, configuração |
 | `src/components/` | Componentes (menu, login, campos, gráficos) |
 | `src/lib/*.functions.ts` | Funções do servidor (vendas, notas, banco, certificado, configuração) |
-| `migrations/` | Estrutura do banco (`0001` a `0022`) |
+| `migrations/` | Estrutura do banco (`0001` a `0024`) |
 | `scripts/` | Migração, imagens padrão e utilitários |
-| `instalar.sh` | Instalação automática do zero |
+| `instalar.sh` | Instalação automática do zero (servidor novo) |
+| `atualizar.sh` | Atualização de um servidor que já tem o sistema (e `--voltar` para a versão anterior) |
 | `iniciar.sh` | Script usado pelo serviço para subir o sistema |
 
 ## Perfis
@@ -33,6 +34,15 @@ Veja [`COMO-SUBIR.md`](COMO-SUBIR.md). Resumo para servidor novo (Ubuntu ou Debi
 bash instalar.sh
 ```
 O instalador pergunta se o acesso será pelo **domínio (HTTPS)** ou **só pelo IP (rede interna)**.
+
+## Atualização
+Servidor que já tem o sistema: envie a pasta nova (ZIP do GitHub) e rode, de dentro dela:
+```sh
+bash atualizar.sh
+```
+Não faz perguntas de instalação: mantém banco, acesso, chave e certificado. Compila numa pasta
+separada e só troca de versão se tudo der certo; se a versão nova não subir, volta sozinho.
+Para voltar à versão anterior depois: `bash /opt/haloop-vendas/atualizar.sh --voltar`.
 
 ## Desenvolvimento
 ```sh
