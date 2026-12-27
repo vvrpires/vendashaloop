@@ -50,6 +50,17 @@ export const MATRIZ: LinhaPermissao[] = [
   { tela: "tl_catalogo", nome: "Catálogo (consulta)", modulo: "Vendas", acoes: { ver: "produtos" } },
   { tela: "tl_rel_vendas", nome: "Relatórios de Vendas", modulo: "Vendas", acoes: { ver: "relatorios" } },
   {
+    tela: "tl_locais_estoque",
+    nome: "Locais de Estoque",
+    modulo: "Suprimentos › Almoxarifado",
+    acoes: {
+      ver: "locais_estoque",
+      criar: "locais_estoque_criar",
+      editar: "locais_estoque_editar",
+      excluir: "locais_estoque_excluir",
+    },
+  },
+  {
     tela: "tl_estoque",
     nome: "Posição / Mov. de Estoque",
     modulo: "Suprimentos › Almoxarifado",
@@ -94,6 +105,12 @@ export const MATRIZ: LinhaPermissao[] = [
       editar: "grupos_usuarios_editar",
       excluir: "grupos_usuarios_excluir",
     },
+  },
+  {
+    tela: "tl_estoque_usuario",
+    nome: "Estoque por Usuário",
+    modulo: "Gestão de TI",
+    acoes: { ver: "estoque_usuario", editar: "estoque_usuario_editar" },
   },
   {
     tela: "tl_perfis",

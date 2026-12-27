@@ -14,6 +14,7 @@ import {
   lerXmlEntrada,
   listEntradas,
   listProdutos,
+  meusLocais,
 } from "@/lib/vendas.functions";
 
 export const Route = createFileRoute("/_app/entrada-nfe")({ component: EntradaNfePage });
@@ -64,6 +65,18 @@ export function EntradaNfePage() {
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const arquivo = useRef(null);
+  // rev.64: local de estoque que recebe a nota (os que o usuário movimenta)
+  const [locais, setLocais] = useState([]);
+  const [localId, setLocalId] = useState("");
+  useEffect(() => {
+    meusLocais()
+      .then((lista) => {
+        const mov = lista.filter((l) => l.movimentar);
+        setLocais(mov);
+        setLocalId((mov.find((l) => l.padrao) ?? mov[0])?.id ?? "");
+      })
+      .catch(() => setLocais([]));
+  }, []);
 
   const produtosEstoque = produtos.filter((p) => p.tipo === "produto");
   const porId = new Map(produtos.map((p) => [String(p.id), p]));
@@ -152,6 +165,7 @@ export function EntradaNfePage() {
         confirmarEntrada({
           data: {
             origem: form.origem,
+            estoqueId: localId,
             xml: form.xml,
             cabecalho: form.cabecalho,
             itens: form.itens.map((item) => ({
@@ -237,8 +251,24 @@ export function EntradaNfePage() {
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold">Dados da nota</p>
-              <span className="text-xs font-semibold tracking-wide text-muted uppercase">
-                {form.origem === "xml" ? "Importada do XML" : "Lançamento manual"}
+              <span className="flex items-center gap-3">
+                {locais.length > 1 ? (
+                  <SelectInput
+                    className="w-64"
+                    aria-label="Local que recebe"
+                    value={localId}
+                    onChange={(e) => setLocalId(e.target.value)}
+                  >
+                    {locais.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        Entra em: {l.nome}
+                      </option>
+                    ))}
+                  </SelectInput>
+                ) : null}
+                <span className="text-xs font-semibold tracking-wide text-muted uppercase">
+                  {form.origem === "xml" ? "Importada do XML" : "Lançamento manual"}
+                </span>
               </span>
             </div>
             {form.avisos?.length ? (

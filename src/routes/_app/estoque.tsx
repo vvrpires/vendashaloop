@@ -1,16 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { usePermissoes } from "@/lib/use-permissoes";
 import { useEffect, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { comCarregando } from "@/lib/carregando";
 import { caixaAlta } from "@/lib/mascaras";
 import { brl } from "@/lib/money";
+import { usePermissoes } from "@/lib/use-permissoes";
 import { listEstoque, listMovimentos, movimentarEstoque } from "@/lib/vendas.functions";
 
 export const Route = createFileRoute("/_app/estoque")({ component: EstoquePage });
 
-// rev.55: tela de Estoque — saldo, alerta de mínimo, valor em estoque, movimentações e histórico.
+// rev.55/64: Posição / Mov. de Estoque (tl_estoque) — saldo por local, mínimo, valor em estoque,
+// entrada, saída, ajuste, transferência entre locais e histórico (kardex).
 
 const fmtQtd = (valor) => Number(valor || 0).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");
@@ -19,12 +20,21 @@ const TIPOS_FILTRO = [
   ["entrada", "Entrada"],
   ["saida", "Saída"],
   ["ajuste", "Ajuste (balanço)"],
+  ["transferencia", "Transferência"],
   ["venda", "Venda"],
   ["estorno_venda", "Estorno de venda"],
   ["entrada_nfe", "Entrada NF-e"],
   ["estorno_nfe", "Estorno de entrada NF-e"],
 ];
-const vazio = { produtoId: "", tipo: "entrada", quantidade: "", custoUnitario: 0, motivo: "" };
+const vazio = {
+  produtoId: "",
+  tipo: "entrada",
+  quantidade: "",
+  custoUnitario: 0,
+  motivo: "",
+  estoqueId: "",
+  destinoId: "",
+};
 
 function Stat({ label, value, hint = "", alerta = false }) {
   return (
@@ -38,6 +48,7 @@ function Stat({ label, value, hint = "", alerta = false }) {
 
 export function EstoquePage() {
   const permissao = usePermissoes();
+  const [local, setLocal] = useState("");
   const [dados, setDados] = useState(null);
   const [movs, setMovs] = useState([]);
   const [filtro, setFiltro] = useState({ produtoId: "", tipo: "", de: "", ate: "" });
@@ -46,26 +57,41 @@ export function EstoquePage() {
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
 
-  async function carregar() {
+  async function carregar(estoqueId = local) {
     try {
-      setDados(await listEstoque());
+      const r = await listEstoque({ data: { estoqueId } });
+      setDados(r);
+      // já deixa o local padrão escolhido no formulário de movimentação
+      const padrao = r.locais.find((l) => l.padrao && l.movimentar) ?? r.locais.find((l) => l.movimentar);
+      setForm((f) => (f.estoqueId ? f : { ...f, estoqueId: padrao?.id ?? "" }));
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível carregar o estoque.");
     }
   }
-  async function carregarMovs(f = filtro) {
+  async function carregarMovs(f = filtro, estoqueId = local) {
     try {
-      setMovs(await listMovimentos({ data: f }));
+      setMovs(await listMovimentos({ data: { ...f, estoqueId } }));
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível carregar o histórico.");
     }
   }
   useEffect(() => {
-    void carregar();
-    void carregarMovs();
+    void carregar("");
+    void carregarMovs(filtro, "");
   }, []);
+  function trocarLocal(id) {
+    setLocal(id);
+    void carregar(id);
+    void carregarMovs(filtro, id);
+  }
 
+  const locais = dados?.locais ?? [];
+  const nomeLocal = (id) => locais.find((l) => l.id === id)?.nome ?? "";
+  const movimentaveis = locais.filter((l) => l.movimentar);
   const produto = dados?.itens.find((item) => item.id === form.produtoId);
+  const saldoNoLocal = produto?.porLocal.find((l) => l.estoqueId === form.estoqueId)?.saldo ?? 0;
+  const varios = locais.length > 1;
+
   async function onMovimentar(event) {
     event.preventDefault();
     setErro("");
@@ -75,9 +101,9 @@ export function EstoquePage() {
         movimentarEstoque({ data: { ...form, quantidade: String(form.quantidade).replace(",", ".") } }),
       );
       setAviso(
-        `${produto?.descricao ?? "Produto"}: saldo agora ${fmtQtd(r.saldo)} ${produto?.unidade ?? ""}.`,
+        `${produto?.descricao ?? "Produto"}: saldo em ${r.local} agora ${fmtQtd(r.saldo)} ${produto?.unidade ?? ""}.`,
       );
-      setForm({ ...vazio, produtoId: form.produtoId, tipo: form.tipo });
+      setForm({ ...vazio, produtoId: form.produtoId, tipo: form.tipo, estoqueId: form.estoqueId });
       await Promise.all([carregar(), carregarMovs()]);
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível registrar.");
@@ -90,17 +116,38 @@ export function EstoquePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-medium tracking-tight">Estoque</h1>
-        <p className="text-sm text-muted">
-          Produtos com controle de estoque. A venda confirmada dá baixa sozinha; o cancelamento devolve.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-medium tracking-tight">Estoque</h1>
+          <p className="text-sm text-muted">
+            Saldo por local de estoque. A venda confirmada dá baixa no local do orçamento; o cancelamento
+            devolve.
+          </p>
+        </div>
+        {varios ? (
+          <div className="w-64">
+            <Field label="Local de estoque">
+              <SelectInput value={local} onChange={(e) => trocarLocal(e.target.value)}>
+                <option value="">Todos os meus locais</option>
+                {locais.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nome}
+                  </option>
+                ))}
+              </SelectInput>
+            </Field>
+          </div>
+        ) : null}
       </div>
       {erro ? <p className="text-sm text-danger">{erro}</p> : null}
       {aviso ? <p className="text-sm text-[#00a8ff]">{aviso}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Produtos controlados" value={dados ? String(dados.totalProdutos) : "—"} />
+        <Stat
+          label="Produtos controlados"
+          value={dados ? String(dados.totalProdutos) : "—"}
+          hint={local ? nomeLocal(local) : varios ? "Todos os meus locais" : ""}
+        />
         <Stat
           label="Abaixo do mínimo"
           value={dados ? String(dados.abaixoMinimo) : "—"}
@@ -114,7 +161,7 @@ export function EstoquePage() {
         />
       </div>
 
-      {permissao.pode("estoque_movimentar") ? (
+      {permissao.pode("estoque_movimentar") && movimentaveis.length ? (
         <Card>
           <p className="font-semibold">Movimentar estoque</p>
           <form className="mt-3 grid gap-3 sm:grid-cols-6" onSubmit={onMovimentar}>
@@ -139,8 +186,40 @@ export function EstoquePage() {
                 <option value="entrada">Entrada</option>
                 <option value="saida">Saída</option>
                 <option value="ajuste">Ajuste (balanço)</option>
+                {movimentaveis.length > 1 ? <option value="transferencia">Transferência</option> : null}
               </SelectInput>
             </Field>
+            <Field label={form.tipo === "transferencia" ? "Do local" : "Local"}>
+              <SelectInput
+                value={form.estoqueId}
+                onChange={(e) => setForm({ ...form, estoqueId: e.target.value })}
+                required
+              >
+                {movimentaveis.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nome}
+                  </option>
+                ))}
+              </SelectInput>
+            </Field>
+            {form.tipo === "transferencia" ? (
+              <Field label="Para o local">
+                <SelectInput
+                  value={form.destinoId}
+                  onChange={(e) => setForm({ ...form, destinoId: e.target.value })}
+                  required
+                >
+                  <option value="">Selecione…</option>
+                  {movimentaveis
+                    .filter((l) => l.id !== form.estoqueId)
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.nome}
+                      </option>
+                    ))}
+                </SelectInput>
+              </Field>
+            ) : null}
             <Field label={form.tipo === "ajuste" ? "Saldo contado" : "Quantidade"}>
               <TextInput
                 inputMode="decimal"
@@ -156,24 +235,31 @@ export function EstoquePage() {
                   onChange={(e) => setForm({ ...form, custoUnitario: Number(e.target.value) })}
                 />
               </Field>
-            ) : (
-              <div className="hidden sm:block" />
-            )}
-            <Field label={form.tipo === "entrada" ? "Observação" : "Motivo"}>
-              <TextInput
-                value={form.motivo}
-                maxLength={240}
-                placeholder={form.tipo === "entrada" ? "Ex.: compra" : "Ex.: avaria, uso interno"}
-                onChange={(e) => setForm({ ...form, motivo: caixaAlta(e.target.value) })}
-              />
-            </Field>
+            ) : null}
+            <div className="sm:col-span-6">
+              <Field label={form.tipo === "saida" || form.tipo === "ajuste" ? "Motivo" : "Observação"}>
+                <TextInput
+                  value={form.motivo}
+                  maxLength={200}
+                  placeholder={
+                    form.tipo === "entrada"
+                      ? "Ex.: compra"
+                      : form.tipo === "transferencia"
+                        ? "Ex.: reposição da loja"
+                        : "Ex.: avaria, uso interno"
+                  }
+                  onChange={(e) => setForm({ ...form, motivo: caixaAlta(e.target.value) })}
+                />
+              </Field>
+            </div>
             <div className="flex items-end sm:col-span-6">
-              <Button type="submit" disabled={!form.produtoId || !form.quantidade}>
+              <Button type="submit" disabled={!form.produtoId || !form.quantidade || !form.estoqueId}>
                 Registrar
               </Button>
-              {produto && form.tipo === "ajuste" ? (
+              {produto ? (
                 <span className="ml-3 text-xs text-muted">
-                  Saldo atual: {fmtQtd(produto.saldo)} {produto.unidade}. O sistema lança a diferença.
+                  Saldo em {nomeLocal(form.estoqueId)}: {fmtQtd(saldoNoLocal)} {produto.unidade}
+                  {form.tipo === "ajuste" ? ". O sistema lança a diferença." : ""}
                 </span>
               ) : null}
             </div>
@@ -183,7 +269,7 @@ export function EstoquePage() {
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-semibold">Saldo por produto</p>
+          <p className="font-semibold">Saldo por produto{local ? ` · ${nomeLocal(local)}` : ""}</p>
           <TextInput
             className="w-64"
             placeholder="Buscar produto"
@@ -212,12 +298,19 @@ export function EstoquePage() {
               </thead>
               <tbody>
                 {itens.map((item) => (
-                  <tr key={item.id} className="border-t border-line">
+                  <tr key={item.id} className="border-t border-line align-top">
                     <td className="py-2 pr-3">
                       {item.descricao}
                       {item.abaixoMinimo ? (
                         <span className="ml-2 inline-flex rounded-full bg-danger/15 px-2 py-0.5 text-xs font-semibold text-danger">
                           Repor
+                        </span>
+                      ) : null}
+                      {!local && varios && item.porLocal.length ? (
+                        <span className="mt-0.5 block text-xs text-muted">
+                          {item.porLocal
+                            .map((l) => `${nomeLocal(l.estoqueId)}: ${fmtQtd(l.saldo)}`)
+                            .join(" · ")}
                         </span>
                       ) : null}
                     </td>
@@ -295,9 +388,10 @@ export function EstoquePage() {
                 <tr>
                   <th className="py-2 pr-3">Data/hora</th>
                   <th className="py-2 pr-3">Produto</th>
+                  <th className="py-2 pr-3">Local</th>
                   <th className="py-2 pr-3">Tipo</th>
                   <th className="py-2 pr-3 text-right">Quantidade</th>
-                  <th className="py-2 pr-3 text-right">Saldo</th>
+                  <th className="py-2 pr-3 text-right">Saldo no local</th>
                   <th className="py-2 pr-3">Motivo</th>
                   <th className="py-2 pr-3">Venda / NF-e</th>
                   <th className="py-2 pr-3">Usuário</th>
@@ -308,6 +402,7 @@ export function EstoquePage() {
                   <tr key={m.id} className="border-t border-line">
                     <td className="py-2 pr-3 whitespace-nowrap tabular-nums">{dataHora(m.quando)}</td>
                     <td className="min-w-44 py-2 pr-3">{m.produto}</td>
+                    <td className="py-2 pr-3">{m.local}</td>
                     <td className="py-2 pr-3 whitespace-nowrap">{m.tipoNome}</td>
                     <td
                       className={`py-2 pr-3 text-right tabular-nums ${m.quantidade < 0 ? "text-danger" : "text-[#00a8ff]"}`}

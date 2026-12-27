@@ -80,6 +80,17 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_locais_estoque",
+    name: "Locais de Estoque",
+    menu: "Locais de Estoque",
+    route: "/locais-estoque",
+    modulo: "suprimentos",
+    submodulo: "Almoxarifado",
+    perm: "locais_estoque",
+    icone: "locais",
+    menuLateral: true,
+  },
+  {
     code: "tl_estoque",
     name: "Posição / Mov. de Estoque",
     menu: "Posição de Estoque",
@@ -153,6 +164,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
 
+  {
+    code: "tl_estoque_usuario",
+    name: "Estoque por Usuário",
+    menu: "Estoque por Usuário",
+    route: "/estoque-usuario",
+    modulo: "ti",
+    perm: "estoque_usuario",
+    icone: "estoque",
+    menuLateral: true,
+  },
   {
     code: "tl_minha_conta",
     name: "Minha conta",

@@ -79,6 +79,7 @@ function round2(n) {
 function mapOrc(row) {
   return {
     id: String(row.id),
+    estoqueId: row.estoque_id ? String(row.estoque_id) : "",
     seq: num(row.seq),
     numero: String(row.numero ?? ""),
     osSeq: num(row.os_seq),
@@ -768,6 +769,7 @@ function readOrcInput(input, requireId) {
   const data = clip(row.data, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) throw new Error("Data inválida.");
   return {
+    estoqueId: clip(row.estoqueId, 12),
     id,
     data,
     validade: Math.min(365, Math.max(1, Math.round(num(row.validade) || 15))),
@@ -848,69 +850,65 @@ export const dadosRelatorio = createServerFn({ method: "GET" })
 // ou excluir a venda sempre deixa o estoque certo, sem baixar duas vezes.
 const fmtQtd = (valor) => Number(valor).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
 
-async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido, usuarioId) {
+// rev.55/64: deixa o estoque igual ao que a venda pede. Pedido = itens (só se vendido) no local do orçamento;
+// já baixado = movimentos de venda/estorno do orçamento, por produto e local. A diferença vira movimento.
+async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido, usuarioId, estoqueId = "") {
   const produtos = await sql`
     select id, descricao, controla_estoque from cd_produtos where tipo = 'produto'
   `;
   const porId = new Map(produtos.map((p) => [String(p.id), p]));
   const porNome = new Map(produtos.map((p) => [String(p.descricao).trim().toLowerCase(), p]));
+  const chave = (produto, local) => `${produto}|${local}`;
   const pedido = new Map();
   if (vendido) {
     for (const item of itens) {
       const produto =
         porId.get(String(item.produtoId ?? "")) ?? porNome.get(String(item.desc).trim().toLowerCase());
       if (!produto || !produto.controla_estoque) continue;
-      const id = String(produto.id);
-      pedido.set(id, (pedido.get(id) ?? 0) + num(item.qtd));
+      if (!estoqueId) throw new Error("Escolha o local de estoque da venda.");
+      const k = chave(produto.id, estoqueId);
+      pedido.set(k, (pedido.get(k) ?? 0) + num(item.qtd));
     }
   }
   const baixado = new Map(
     (
       await sql`
-        select produto_id, -sum(quantidade) as qtd from cd_estoque_movimentos
+        select produto_id, estoque_id, -sum(quantidade) as qtd from cd_estoque_movimentos
         where orcamento_id = ${orcamentoId} and tipo in ('venda', 'estorno_venda')
-        group by produto_id
+        group by produto_id, estoque_id
       `
-    ).map((row) => [String(row.produto_id), num(row.qtd)]),
+    ).map((row) => [chave(row.produto_id, row.estoque_id), num(row.qtd)]),
   );
-  const ids = [...new Set([...pedido.keys(), ...baixado.keys()])];
-  const mudancas = ids
-    .map((id) => ({
-      id,
-      diferenca: Math.round(((pedido.get(id) ?? 0) - (baixado.get(id) ?? 0)) * 1000) / 1000,
-    }))
-    .filter((m) => m.diferenca !== 0);
-  if (!mudancas.length) return;
-  // trava as linhas dos produtos envolvidos até o fim da transação (duas vendas ao mesmo tempo)
-  const atuais = await sql.query(
-    "select id, descricao, unidade, estoque_saldo, custo_medio from cd_produtos where id = any($1::int[]) for update",
-    [mudancas.map((m) => Number(m.id))],
-  );
-  const saldo = new Map(atuais.map((p) => [String(p.id), p]));
-  const faltando = mudancas
-    .filter((m) => m.diferenca > 0 && num(saldo.get(m.id)?.estoque_saldo) < m.diferenca)
-    .map((m) => {
-      const p = saldo.get(m.id);
-      return `${p?.descricao ?? "produto"} (em estoque: ${fmtQtd(num(p?.estoque_saldo))} ${p?.unidade ?? ""}, precisa: ${fmtQtd(m.diferenca)})`;
+  const mudancas = [...new Set([...pedido.keys(), ...baixado.keys()])]
+    .map((k) => {
+      const [produtoId, local] = k.split("|");
+      return { produtoId, local, diferenca: r3((pedido.get(k) ?? 0) - (baixado.get(k) ?? 0)) };
+    })
+    .filter((m) => m.diferenca !== 0)
+    // devolve antes de baixar (troca de local)
+    .sort((a, b) => a.diferenca - b.diferenca);
+  for (const m of mudancas)
+    await moverEstoque(sql, {
+      produtoId: m.produtoId,
+      estoqueId: m.local,
+      tipo: m.diferenca > 0 ? "venda" : "estorno_venda",
+      variacao: -m.diferenca,
+      motivo: m.diferenca > 0 ? `Venda ${numero}` : `Estorno da venda ${numero}`,
+      orcamentoId,
+      usuarioId,
+      mensagemFalta: "Estoque insuficiente para confirmar a venda",
     });
-  if (faltando.length)
-    throw new Error(`Estoque insuficiente para confirmar a venda: ${faltando.join("; ")}.`);
-  for (const m of mudancas) {
-    const p = saldo.get(m.id);
-    if (!p) continue;
-    const atualizado = await sql`
-      update cd_produtos set estoque_saldo = estoque_saldo - ${m.diferenca} where id = ${m.id} returning estoque_saldo
-    `;
-    await sql`
-      insert into cd_estoque_movimentos
-        (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo, orcamento_id, usuario_id)
-      values (${m.id}, ${m.diferenca > 0 ? "venda" : "estorno_venda"}, ${-m.diferenca}, ${atualizado[0].estoque_saldo},
-              ${num(p.custo_medio)}, ${m.diferenca > 0 ? `Venda ${numero}` : `Estorno da venda ${numero}`},
-              ${orcamentoId}, ${String(usuarioId)})
-    `;
-  }
 }
 
+// rev.64: local de baixa da venda — o escolhido (se o usuário tiver acesso) ou o padrão dele
+async function localDaVenda(sql, who, pedido) {
+  if (pedido) {
+    await exigirLocal(sql, who, pedido);
+    return String(pedido);
+  }
+  const padrao = await localPadrao(sql, who);
+  return padrao ? padrao.id : "";
+}
 async function notasAtivas(sql, orcamentoId) {
   const rows = await sql`
     select tipo, numero from cd_notas_fiscais where orcamento_id = ${String(orcamentoId)} and status = 'autorizada'
@@ -925,7 +923,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
     const who = await member(context.userId);
     // rev.63: criar, editar e confirmar/cancelar venda são ações separadas do perfil
     if (data.id) exigirAlgum(who, ["orcamentos_editar", "orcamentos_venda"]);
-    else exigirAlgum(who, ["orcamentos_criar", "orcamentos_editar"]);
+    else exigir(who, "orcamentos_criar");
     const sql = await getSql();
     if (data.id) {
       const antes = (await sql`select status from cd_orcamentos where id = ${data.id}`)[0];
@@ -935,8 +933,15 @@ export const saveOrcamento = createServerFn({ method: "POST" })
     const itens = JSON.stringify(data.itens);
     if (data.id) {
       await exigirOrcamento(who, data.id);
-      const current = await sql`select id, numero, status from cd_orcamentos where id = ${data.id}`;
+      const current =
+        await sql`select id, numero, status, estoque_id from cd_orcamentos where id = ${data.id}`;
       if (!current[0]) throw new Error("Orçamento não encontrado.");
+      // mesmo local de antes não exige acesso (ex.: o financeiro confirmando a venda de um vendedor)
+      const localAntes = current[0].estoque_id ? String(current[0].estoque_id) : "";
+      const estoqueId =
+        localAntes && (!data.estoqueId || data.estoqueId === localAntes)
+          ? localAntes
+          : await localDaVenda(sql, who, data.estoqueId);
       // rev.55: venda com nota autorizada não sai do status Venda (cancele a nota antes)
       if (current[0].status === "venda" && data.status !== "venda") {
         const ativas = await notasAtivas(sql, data.id);
@@ -954,6 +959,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
           cliente_telefone = ${data.clienteTelefone},
           cliente_email = ${data.clienteEmail},
           cliente_endereco = ${data.clienteEndereco},
+          estoque_id = ${estoqueId || null},
           itens = ${itens},
           desconto = ${data.desconto},
           desconto_pct = ${data.descontoPct},
@@ -974,6 +980,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
           data.itens,
           data.status === "venda",
           context.userId,
+          estoqueId,
         );
       });
       return {
@@ -985,18 +992,19 @@ export const saveOrcamento = createServerFn({ method: "POST" })
     const seq = num(seqRow[0]?.n) || 1;
     const year = data.data.slice(0, 4);
     const numero = `${String(seq).padStart(3, "0")}/${year}`;
+    const estoqueId = await localDaVenda(sql, who, data.estoqueId);
     const created = await emTransacao(async (sql) => {
       const criado = await sql`
       insert into cd_orcamentos (
         seq, numero, data, validade, status,
         cliente_nome, cliente_doc, cliente_telefone, cliente_email, cliente_endereco,
         itens, desconto, desconto_pct, imposto, pagamento, pag_status, valor_pago,
-        observacoes, subtotal, total, created_by
+        observacoes, subtotal, total, created_by, estoque_id
       ) values (
         ${seq}, ${numero}, ${data.data}, ${data.validade}, ${data.status},
         ${data.clienteNome}, ${data.clienteDoc}, ${data.clienteTelefone}, ${data.clienteEmail}, ${data.clienteEndereco},
         ${itens}, ${data.desconto}, ${data.descontoPct}, ${data.imposto}, ${data.pagamento}, ${data.pagStatus}, ${data.valorPago},
-        ${data.observacoes}, ${totals.subtotal}, ${totals.total}, ${context.userId}
+        ${data.observacoes}, ${totals.subtotal}, ${totals.total}, ${context.userId}, ${estoqueId || null}
       )
       returning id
     `;
@@ -1007,6 +1015,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
         data.itens,
         data.status === "venda",
         context.userId,
+        estoqueId,
       );
       return criado;
     });
@@ -1020,7 +1029,7 @@ export const assignOsNumero = createServerFn({ method: "POST" })
   .validator((id) => clip(id, 80))
   .handler(async ({ context, data: id }) => {
     const who = await member(context.userId);
-    exigir(who, "orcamentos_criar");
+    exigirAlgum(who, ["orcamentos_criar", "orcamentos_editar"]);
     if (!id) throw new Error("Salve o orçamento antes de gerar a ordem de serviço.");
     const sql = await getSql();
     await exigirOrcamento(who, id);
@@ -1117,7 +1126,7 @@ async function gravarPerfis(sql, who, userId, perfis, modo = "substituir") {
 export const listEquipe = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    await exigirAlgumaChave(context.userId, ["usuarios", "copia_usuarios"]);
+    await exigirAlgumaChave(context.userId, ["usuarios", "copia_usuarios", "estoque_usuario"]);
     const rows = await (await getSql())`
       select p.user_id, p.name, p.role, coalesce(p.username, split_part(u.email, '@', 1)) as username,
              p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.sessao_minutos, p.created_at,
@@ -1183,6 +1192,12 @@ async function criarUsuario(sql, who, data) {
             ${data.grupoUsuarioId || null})
   `;
   await gravarPerfis(sql, who, String(id), data.perfis);
+  // rev.64: usuário novo enxerga o local de estoque padrão (vende dele); movimentar é dado no TI
+  await sql`
+    insert into cd_usuario_estoques (user_id, estoque_id, visualizar, movimentar, padrao)
+    select ${id}, id, true, false, true from cd_estoques where padrao and ativo
+    on conflict do nothing
+  `;
   return String(id);
 }
 export const createVendedor = createServerFn({ method: "POST" })
@@ -1447,6 +1462,22 @@ export const copiarUsuario = createServerFn({ method: "POST" })
       else
         await sql`update cd_usuarios set grupo_usuario_id = coalesce(grupo_usuario_id, ${origem.grupo_usuario_id}),
                   sessao_minutos = coalesce(sessao_minutos, ${origem.sessao_minutos ?? null}) where user_id = ${destinoId}`;
+      // rev.64: estoques vinculados também são copiados (mesclar soma, substituir troca)
+      const vinculos = (
+        await sql`select estoque_id, visualizar, movimentar, padrao from cd_usuario_estoques where user_id = ${data.origemId}`
+      ).map((v) => ({
+        estoqueId: String(v.estoque_id),
+        visualizar: v.visualizar,
+        movimentar: v.movimentar,
+        padrao: v.padrao,
+      }));
+      const modoEstoque = data.tipo === "novo" ? "substituir" : data.modo;
+      await gravarEstoquesUsuario(
+        sql,
+        destinoId,
+        modoEstoque === "mesclar" ? vinculos.map((v) => ({ ...v, padrao: false })) : vinculos,
+        modoEstoque,
+      );
       const total = (
         await sql`select count(*)::int as n from cd_usuario_perfis where user_id = ${destinoId}`
       )[0];
@@ -1743,28 +1774,290 @@ export const sinalAtividade = createServerFn({ method: "POST" })
   .handler(async () => ({ ok: true }));
 
 // ---------------------------------------------------------------------------------------------
-// rev.55: tela Estoque (saldo, movimentações manuais e histórico)
+// rev.55/rev.64: Estoque — locais, saldo por local, movimentações e histórico
 const TIPOS_MOVIMENTO = {
   entrada: "Entrada",
   saida: "Saída",
   ajuste: "Ajuste (balanço)",
+  transferencia: "Transferência",
   venda: "Venda",
   estorno_venda: "Estorno de venda",
   entrada_nfe: "Entrada NF-e",
   estorno_nfe: "Estorno de entrada NF-e",
 };
+// locais de estoque que o usuário enxerga (admin: todos os ativos)
+async function locaisDoUsuario(sql, who) {
+  if (ehDono(who.role)) {
+    const rows = await sql`select id, nome, padrao from cd_estoques where ativo order by padrao desc, nome`;
+    return rows.map((r) => ({
+      id: String(r.id),
+      nome: r.nome,
+      visualizar: true,
+      movimentar: true,
+      padrao: r.padrao,
+    }));
+  }
+  const rows = await sql`
+    select e.id, e.nome, ue.visualizar, ue.movimentar, ue.padrao
+    from cd_usuario_estoques ue join cd_estoques e on e.id = ue.estoque_id
+    where ue.user_id = ${who.userId} and e.ativo and (ue.visualizar or ue.movimentar)
+    order by ue.padrao desc, e.nome
+  `;
+  return rows.map((r) => ({
+    id: String(r.id),
+    nome: r.nome,
+    visualizar: true,
+    movimentar: Boolean(r.movimentar),
+    padrao: Boolean(r.padrao),
+  }));
+}
+async function exigirLocal(sql, who, estoqueId, acao: "visualizar" | "movimentar" = "visualizar") {
+  const local = (await locaisDoUsuario(sql, who)).find((l) => l.id === String(estoqueId));
+  if (!local)
+    throw new Error(
+      "Você não tem acesso a esse local de estoque. Peça ao TI em Gestão de TI › Estoque por Usuário.",
+    );
+  if (acao === "movimentar" && !local.movimentar)
+    throw new Error(`Seu usuário só consulta o local ${local.nome}; não pode movimentar.`);
+  return local;
+}
+async function localPadrao(sql, who) {
+  const meus = await locaisDoUsuario(sql, who);
+  return meus.find((l) => l.padrao) ?? meus[0] ?? null;
+}
 
-export const listEstoque = createServerFn({ method: "GET" })
+/**
+ * Movimenta um produto num local: trava as linhas, confere o saldo do local (saídas),
+ * atualiza o saldo do local e o total do produto, recalcula o custo médio (entradas com custo)
+ * e grava o movimento. `saldo_apos` do movimento é o saldo do LOCAL.
+ */
+async function moverEstoque(sql, m) {
+  const produto = (
+    await sql`select id, descricao, unidade, estoque_saldo, custo_medio, tipo, controla_estoque
+              from cd_produtos where id = ${m.produtoId} for update`
+  )[0];
+  if (!produto || produto.tipo !== "produto" || !produto.controla_estoque)
+    throw new Error("Produto não encontrado ou sem controle de estoque.");
+  await sql`insert into cd_estoque_saldos (produto_id, estoque_id, saldo) values (${m.produtoId}, ${m.estoqueId}, 0)
+            on conflict do nothing`;
+  const local = (
+    await sql`select s.saldo, e.nome from cd_estoque_saldos s join cd_estoques e on e.id = s.estoque_id
+              where s.produto_id = ${m.produtoId} and s.estoque_id = ${m.estoqueId} for update of s`
+  )[0];
+  const saldoLocal = num(local.saldo);
+  const variacao = r3(m.variacao);
+  if (variacao < 0 && saldoLocal + variacao < -0.0005 && !m.permitirNegativo)
+    throw new Error(
+      `${m.mensagemFalta ?? "Estoque insuficiente"}: ${produto.descricao} no local ${local.nome} (em estoque: ${fmtQtd(saldoLocal)} ${produto.unidade}, precisa: ${fmtQtd(-variacao)}).`,
+    );
+  let custo = num(produto.custo_medio);
+  if (variacao > 0 && num(m.custoUnitario) > 0 && m.recalcularCusto !== false) {
+    const base = Math.max(0, num(produto.estoque_saldo));
+    custo = (base * custo + variacao * num(m.custoUnitario)) / (base + variacao);
+  }
+  const novoLocal = (
+    await sql`update cd_estoque_saldos set saldo = saldo + ${variacao}
+              where produto_id = ${m.produtoId} and estoque_id = ${m.estoqueId} returning saldo`
+  )[0];
+  await sql`update cd_produtos set estoque_saldo = estoque_saldo + ${variacao}, custo_medio = ${custo}
+            where id = ${m.produtoId}`;
+  await sql`
+    insert into cd_estoque_movimentos (produto_id, estoque_id, tipo, quantidade, saldo_apos, custo_unitario, motivo,
+      orcamento_id, nota_entrada, nota_entrada_id, usuario_id)
+    values (${m.produtoId}, ${m.estoqueId}, ${m.tipo}, ${variacao}, ${novoLocal.saldo},
+            ${num(m.custoUnitario) > 0 ? num(m.custoUnitario) : custo}, ${String(m.motivo ?? "").slice(0, 240)},
+            ${m.orcamentoId ?? null}, ${m.notaEntrada ?? ""}, ${m.notaEntradaId ?? null}, ${String(m.usuarioId ?? "")})
+  `;
+  return { saldoLocal: num(novoLocal.saldo), produto: produto.descricao, unidade: produto.unidade };
+}
+
+// --- Locais de Estoque (tl_locais_estoque) ---------------------------------------------------
+export const listLocais = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    exigir(await member(context.userId), "estoque");
+    const who = await member(context.userId);
+    exigirAlgum(who, ["locais_estoque", "estoque_usuario"]);
     const rows = await (await getSql())`
-      select id, descricao, unidade, valor, estoque_saldo, estoque_minimo, custo_medio
-      from cd_produtos where tipo = 'produto' and controla_estoque
-      order by descricao
+      select e.id, e.nome, e.descricao, e.ativo, e.padrao,
+             (select coalesce(sum(s.saldo), 0) from cd_estoque_saldos s where s.estoque_id = e.id) as saldo,
+             (select count(*)::int from cd_estoque_saldos s where s.estoque_id = e.id and s.saldo <> 0) as produtos,
+             (select count(*)::int from cd_usuario_estoques ue where ue.estoque_id = e.id) as usuarios
+      from cd_estoques e order by e.padrao desc, e.nome
+    `;
+    return rows.map((r) => ({
+      id: String(r.id),
+      nome: r.nome,
+      descricao: String(r.descricao ?? ""),
+      ativo: Boolean(r.ativo),
+      padrao: Boolean(r.padrao),
+      produtos: Number(r.produtos),
+      usuarios: Number(r.usuarios),
+    }));
+  });
+// locais do próprio usuário (selects do orçamento, da entrada de NF-e e da tela Estoque)
+export const meusLocais = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => locaisDoUsuario(await getSql(), await member(context.userId)));
+
+export const saveLocal = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const nome = caixaAlta(clip(row.nome, 60));
+    if (nome.length < 2) throw new Error("Informe o nome do local.");
+    return {
+      id: clip(row.id, 12),
+      nome,
+      descricao: clip(row.descricao, 160),
+      ativo: row.ativo !== false,
+      padrao: row.padrao === true,
+    };
+  })
+  .handler(async ({ context, data }) => {
+    exigir(await member(context.userId), data.id ? "locais_estoque_editar" : "locais_estoque_criar");
+    return emTransacao(async (sql) => {
+      const igual =
+        await sql`select id from cd_estoques where lower(nome) = ${data.nome.toLowerCase()} and id::text <> ${data.id || "0"}`;
+      if (igual[0]) throw new Error("Já existe um local com esse nome.");
+      if (data.padrao && !data.ativo) throw new Error("O local padrão precisa estar ativo.");
+      let id = data.id;
+      if (id) {
+        const atual = (await sql`select padrao from cd_estoques where id = ${id}`)[0];
+        if (!atual) throw new Error("Local não encontrado.");
+        if (atual.padrao && !data.padrao)
+          throw new Error("Escolha outro local como padrão antes (marque nele).");
+        if (!data.ativo) {
+          const tem = (
+            await sql`select count(*)::int as n from cd_estoque_saldos where estoque_id = ${id} and saldo <> 0`
+          )[0];
+          if (Number(tem.n))
+            throw new Error("Esse local ainda tem produtos com saldo. Transfira antes de inativar.");
+        }
+        await sql`update cd_estoques set nome = ${data.nome}, descricao = ${data.descricao}, ativo = ${data.ativo} where id = ${id}`;
+      } else {
+        id = String(
+          (
+            await sql`insert into cd_estoques (nome, descricao, ativo) values (${data.nome}, ${data.descricao}, ${data.ativo}) returning id`
+          )[0].id,
+        );
+      }
+      if (data.padrao) {
+        await sql`update cd_estoques set padrao = false where id <> ${id}`;
+        await sql`update cd_estoques set padrao = true where id = ${id}`;
+      }
+      return { id };
+    });
+  });
+export const deleteLocal = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => clip(input, 12))
+  .handler(async ({ context, data: id }) => {
+    exigir(await member(context.userId), "locais_estoque_excluir");
+    const sql = await getSql();
+    const local = (await sql`select nome, padrao from cd_estoques where id = ${id}`)[0];
+    if (!local) throw new Error("Local não encontrado.");
+    if (local.padrao) throw new Error("O local padrão não pode ser excluído.");
+    const usado = (
+      await sql`select count(*)::int as n from cd_estoque_movimentos where estoque_id = ${id}`
+    )[0];
+    if (Number(usado.n)) throw new Error("Esse local já tem movimentações. Inative em vez de excluir.");
+    await sql`delete from cd_estoque_saldos where estoque_id = ${id}`;
+    await sql`delete from cd_estoques where id = ${id}`;
+    return { ok: true };
+  });
+
+// --- Estoque por Usuário (tl_estoque_usuario) ------------------------------------------------
+export const getEstoqueUsuario = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => clip(input, 20))
+  .handler(async ({ context, data: userId }) => {
+    exigir(await member(context.userId), "estoque_usuario");
+    const rows = await (await getSql())`
+      select e.id, e.nome, e.ativo, e.padrao as padrao_sistema,
+             coalesce(ue.visualizar, false) as visualizar, coalesce(ue.movimentar, false) as movimentar,
+             coalesce(ue.padrao, false) as padrao
+      from cd_estoques e
+      left join cd_usuario_estoques ue on ue.estoque_id = e.id and ue.user_id = ${userId}
+      order by e.padrao desc, e.nome
+    `;
+    return rows.map((r) => ({
+      estoqueId: String(r.id),
+      nome: r.nome,
+      ativo: Boolean(r.ativo),
+      visualizar: Boolean(r.visualizar),
+      movimentar: Boolean(r.movimentar),
+      padrao: Boolean(r.padrao),
+    }));
+  });
+async function gravarEstoquesUsuario(sql, userId, vinculos, modo = "substituir") {
+  const limpos = vinculos
+    .map((v) => ({
+      estoqueId: clip(v.estoqueId, 12),
+      visualizar: Boolean(v.visualizar) || Boolean(v.movimentar) || Boolean(v.padrao),
+      movimentar: Boolean(v.movimentar),
+      padrao: Boolean(v.padrao),
+    }))
+    .filter((v) => v.estoqueId && v.visualizar);
+  if (limpos.filter((v) => v.padrao).length > 1) throw new Error("Escolha só um local padrão.");
+  if (modo === "substituir") await sql`delete from cd_usuario_estoques where user_id = ${userId}`;
+  const temPadrao = limpos.some((v) => v.padrao);
+  if (temPadrao) await sql`update cd_usuario_estoques set padrao = false where user_id = ${userId}`;
+  for (const v of limpos)
+    await sql`
+      insert into cd_usuario_estoques (user_id, estoque_id, visualizar, movimentar, padrao)
+      values (${userId}, ${v.estoqueId}, true, ${v.movimentar}, ${v.padrao})
+      on conflict (user_id, estoque_id) do update set visualizar = true,
+        movimentar = cd_usuario_estoques.movimentar or excluded.movimentar,
+        padrao = excluded.padrao or (cd_usuario_estoques.padrao and not ${temPadrao})
+    `;
+  // com locais e nenhum padrão: o primeiro vira o padrão
+  const padrao = await sql`select 1 from cd_usuario_estoques where user_id = ${userId} and padrao`;
+  if (!padrao[0])
+    await sql`update cd_usuario_estoques set padrao = true where user_id = ${userId}
+              and estoque_id = (select min(estoque_id) from cd_usuario_estoques where user_id = ${userId})`;
+}
+export const saveEstoqueUsuario = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const userId = clip(input?.userId, 20);
+    if (!userId) throw new Error("Escolha o usuário.");
+    return { userId, vinculos: Array.isArray(input?.vinculos) ? input.vinculos.slice(0, 200) : [] };
+  })
+  .handler(async ({ context, data }) => {
+    exigir(await member(context.userId), "estoque_usuario_editar");
+    return emTransacao(async (sql) => {
+      const alvo = (await sql`select role from cd_usuarios where user_id = ${data.userId}`)[0];
+      if (!alvo) throw new Error("Usuário não encontrado.");
+      if (alvo.role === "superadmin") throw new Error("O administrador do sistema vê todos os locais.");
+      await gravarEstoquesUsuario(sql, data.userId, data.vinculos);
+      return { ok: true };
+    });
+  });
+
+// --- Posição de estoque (tl_estoque) --------------------------------------------------------
+export const listEstoque = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ estoqueId: clip(input?.estoqueId, 12) }))
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigir(who, "estoque");
+    const sql = await getSql();
+    const locais = await locaisDoUsuario(sql, who);
+    if (data.estoqueId && !locais.some((l) => l.id === data.estoqueId))
+      throw new Error("Você não tem acesso a esse local de estoque.");
+    const ids = (data.estoqueId ? [data.estoqueId] : locais.map((l) => l.id)).map(Number);
+    const rows = await sql`
+      select p.id, p.descricao, p.unidade, p.valor, p.estoque_minimo, p.custo_medio,
+             coalesce((select sum(s.saldo) from cd_estoque_saldos s
+                       where s.produto_id = p.id and s.estoque_id = any(${ids})), 0) as saldo,
+             coalesce((select json_agg(json_build_object('estoqueId', s.estoque_id::text, 'saldo', s.saldo))
+                       from cd_estoque_saldos s where s.produto_id = p.id and s.estoque_id = any(${ids})
+                         and s.saldo <> 0), '[]') as por_local
+      from cd_produtos p where p.tipo = 'produto' and p.controla_estoque
+      order by p.descricao
     `;
     const itens = rows.map((row) => {
-      const saldo = num(row.estoque_saldo);
+      const saldo = num(row.saldo);
       const minimo = num(row.estoque_minimo);
       const custo = num(row.custo_medio);
       return {
@@ -1777,9 +2070,14 @@ export const listEstoque = createServerFn({ method: "GET" })
         custoMedio: custo,
         valorEstoque: Math.round(Math.max(0, saldo) * custo * 100) / 100,
         abaixoMinimo: saldo <= minimo,
+        porLocal: (Array.isArray(row.por_local) ? row.por_local : []).map((l) => ({
+          estoqueId: l.estoqueId,
+          saldo: num(l.saldo),
+        })),
       };
     });
     return {
+      locais,
       itens,
       totalProdutos: itens.length,
       abaixoMinimo: itens.filter((item) => item.abaixoMinimo).length,
@@ -1791,67 +2089,74 @@ export const movimentarEstoque = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     const row = input ?? {};
-    const tipo = ["entrada", "saida", "ajuste"].includes(row.tipo) ? row.tipo : "";
-    if (!tipo) throw new Error("Escolha Entrada, Saída ou Ajuste.");
-    const quantidade = Math.round(num(row.quantidade) * 1000) / 1000;
+    const tipo = ["entrada", "saida", "ajuste", "transferencia"].includes(row.tipo) ? row.tipo : "";
+    if (!tipo) throw new Error("Escolha Entrada, Saída, Ajuste ou Transferência.");
+    const quantidade = r3(row.quantidade);
     if (tipo === "ajuste" ? quantidade < 0 : quantidade <= 0)
       throw new Error(
         tipo === "ajuste" ? "Informe o saldo contado (zero ou mais)." : "Informe a quantidade.",
       );
-    const motivo = clip(row.motivo, 240);
-    if (tipo !== "entrada" && motivo.length < 3)
+    const motivo = caixaAlta(clip(row.motivo, 200));
+    if ((tipo === "saida" || tipo === "ajuste") && motivo.length < 3)
       throw new Error("Informe o motivo (ex.: avaria, uso interno).");
+    const estoqueId = clip(row.estoqueId, 12);
+    const destinoId = clip(row.destinoId, 12);
+    if (!estoqueId) throw new Error("Escolha o local de estoque.");
+    if (tipo === "transferencia" && (!destinoId || destinoId === estoqueId))
+      throw new Error("Escolha um local de destino diferente do de origem.");
     return {
       produtoId: clip(row.produtoId, 20).replace(/\D/g, ""),
       tipo,
       quantidade,
       custoUnitario: Math.max(0, num(row.custoUnitario)),
       motivo,
+      estoqueId,
+      destinoId,
     };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "estoque_movimentar");
+    const who = await member(context.userId);
+    exigir(who, "estoque_movimentar");
     return emTransacao(async (sql) => {
-      const atual = (
-        await sql`
-          select id, descricao, unidade, estoque_saldo, custo_medio, controla_estoque, tipo
-          from cd_produtos where id = ${data.produtoId} for update
-        `
-      )[0];
-      if (!atual || atual.tipo !== "produto" || !atual.controla_estoque)
-        throw new Error("Produto não encontrado ou sem controle de estoque.");
-      const saldo = num(atual.estoque_saldo);
-      const custo = num(atual.custo_medio);
-      let variacao = 0;
-      let novoCusto = custo;
-      if (data.tipo === "entrada") {
-        variacao = data.quantidade;
-        // custo médio ponderado: (saldo × custo atual + entrada × custo da entrada) ÷ novo saldo
-        if (data.custoUnitario > 0) {
-          const base = Math.max(0, saldo);
-          novoCusto = (base * custo + data.quantidade * data.custoUnitario) / (base + data.quantidade);
-        }
-      } else if (data.tipo === "saida") {
-        if (data.quantidade > saldo)
-          throw new Error(
-            `Saída maior que o estoque de ${atual.descricao} (em estoque: ${fmtQtd(saldo)} ${atual.unidade}).`,
-          );
-        variacao = -data.quantidade;
-      } else {
-        variacao = Math.round((data.quantidade - saldo) * 1000) / 1000;
+      const origem = await exigirLocal(sql, who, data.estoqueId, "movimentar");
+      const base = { produtoId: data.produtoId, estoqueId: data.estoqueId, usuarioId: context.userId };
+      if (data.tipo === "transferencia") {
+        const destino = await exigirLocal(sql, who, data.destinoId, "movimentar");
+        await moverEstoque(sql, {
+          ...base,
+          tipo: "transferencia",
+          variacao: -data.quantidade,
+          motivo: `PARA ${destino.nome}${data.motivo ? `: ${data.motivo}` : ""}`,
+          mensagemFalta: "Transferência maior que o saldo",
+        });
+        const r = await moverEstoque(sql, {
+          ...base,
+          estoqueId: data.destinoId,
+          tipo: "transferencia",
+          variacao: data.quantidade,
+          recalcularCusto: false,
+          motivo: `DE ${origem.nome}${data.motivo ? `: ${data.motivo}` : ""}`,
+        });
+        return { saldo: r.saldoLocal, local: destino.nome };
+      }
+      let variacao = data.quantidade;
+      if (data.tipo === "saida") variacao = -data.quantidade;
+      if (data.tipo === "ajuste") {
+        const atual = (
+          await sql`select saldo from cd_estoque_saldos where produto_id = ${data.produtoId} and estoque_id = ${data.estoqueId}`
+        )[0];
+        variacao = r3(data.quantidade - num(atual?.saldo));
         if (variacao === 0) throw new Error("O saldo contado é igual ao saldo atual; nada a ajustar.");
       }
-      const novo = await sql`
-        update cd_produtos set estoque_saldo = estoque_saldo + ${variacao}, custo_medio = ${novoCusto}
-        where id = ${data.produtoId} returning estoque_saldo
-      `;
-      await sql`
-        insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo, usuario_id)
-        values (${data.produtoId}, ${data.tipo}, ${variacao}, ${novo[0].estoque_saldo},
-                ${data.tipo === "entrada" && data.custoUnitario > 0 ? data.custoUnitario : custo},
-                ${data.motivo || (data.tipo === "entrada" ? "Entrada manual" : "")}, ${String(context.userId)})
-      `;
-      return { saldo: num(novo[0].estoque_saldo) };
+      const r = await moverEstoque(sql, {
+        ...base,
+        tipo: data.tipo,
+        variacao,
+        custoUnitario: data.tipo === "entrada" ? data.custoUnitario : 0,
+        motivo: data.motivo || (data.tipo === "entrada" ? "ENTRADA MANUAL" : ""),
+        mensagemFalta: "Saída maior que o estoque",
+      });
+      return { saldo: r.saldoLocal, local: origem.nome };
     });
   });
 
@@ -1863,21 +2168,28 @@ export const listMovimentos = createServerFn({ method: "GET" })
     return {
       produtoId: clip(row.produtoId, 20).replace(/\D/g, ""),
       tipo: Object.keys(TIPOS_MOVIMENTO).includes(row.tipo) ? row.tipo : "",
+      estoqueId: clip(row.estoqueId, 12),
       de: data(row.de),
       ate: data(row.ate),
     };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "estoque");
-    const rows = await (await getSql())`
+    const who = await member(context.userId);
+    exigir(who, "estoque");
+    const sql = await getSql();
+    const ids = (await locaisDoUsuario(sql, who)).map((l) => Number(l.id));
+    const rows = await sql`
       select m.id, m.created_at, m.tipo, m.quantidade, m.saldo_apos, m.custo_unitario, m.motivo,
              m.orcamento_id, m.nota_entrada, p.descricao, p.unidade, o.numero as orcamento_numero,
-             coalesce(pr.name, '') as usuario
+             coalesce(pr.name, '') as usuario, coalesce(e.nome, '') as local
       from cd_estoque_movimentos m
       join cd_produtos p on p.id = m.produto_id
+      left join cd_estoques e on e.id = m.estoque_id
       left join cd_orcamentos o on o.id = m.orcamento_id
       left join cd_usuarios pr on pr.user_id::text = m.usuario_id
-      where (${data.produtoId} = '' or m.produto_id::text = ${data.produtoId})
+      where m.estoque_id = any(${ids})
+        and (${data.estoqueId} = '' or m.estoque_id::text = ${data.estoqueId})
+        and (${data.produtoId} = '' or m.produto_id::text = ${data.produtoId})
         and (${data.tipo} = '' or m.tipo = ${data.tipo})
         and (${data.de} = '' or m.created_at >= ${data.de || "1900-01-01"}::date)
         and (${data.ate} = '' or m.created_at < ${data.ate || "1900-01-01"}::date + 1)
@@ -1891,6 +2203,7 @@ export const listMovimentos = createServerFn({ method: "GET" })
       tipoNome: TIPOS_MOVIMENTO[row.tipo] ?? row.tipo,
       produto: String(row.descricao ?? ""),
       unidade: String(row.unidade ?? ""),
+      local: String(row.local ?? ""),
       quantidade: num(row.quantidade),
       saldoApos: num(row.saldo_apos),
       custoUnitario: num(row.custo_unitario),
@@ -2093,8 +2406,10 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
       };
     });
     if (!itens.length) throw new Error("Inclua ao menos um item.");
+    const estoqueId = clip(row.estoqueId, 12);
     return {
       origem,
+      estoqueId,
       xml,
       cabecalho: {
         chave: so(cab.chave).slice(0, 44),
@@ -2112,6 +2427,14 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
     const who = await member(context.userId);
     exigir(who, "entrada_nfe_lancar");
     let cab = data.cabecalho;
+    // rev.64: local de estoque que recebe a mercadoria (o padrão do usuário se não escolher)
+    const estoqueId = await (async () => {
+      const sql0 = await getSql();
+      const local = data.estoqueId ? { id: data.estoqueId } : await localPadrao(sql0, who);
+      if (!local) throw new Error("Seu usuário não tem local de estoque. Peça ao TI em Estoque por Usuário.");
+      await exigirLocal(sql0, who, local.id, "movimentar");
+      return String(local.id);
+    })();
     if (data.origem === "xml") {
       // os dados da nota vêm do próprio XML, não da tela
       const nota = lerNfeCompra(data.xml);
@@ -2141,9 +2464,9 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
         const nota = (
           await sql`
             insert into cd_nfe_entrada (chave, numero, serie, emissao, fornecedor_nome, fornecedor_cnpj,
-              valor_total, origem, xml, usuario_id)
+              valor_total, origem, xml, usuario_id, estoque_id)
             values (${cab.chave}, ${cab.numero}, ${cab.serie}, ${cab.emissao || null}, ${cab.fornecedorNome},
-              ${cab.fornecedorCnpj}, ${cab.valorTotal}, ${data.origem}, ${data.xml || null}, ${who.userId})
+              ${cab.fornecedorCnpj}, ${cab.valorTotal}, ${data.origem}, ${data.xml || null}, ${who.userId}, ${estoqueId})
             returning id
           `
         )[0];
@@ -2177,22 +2500,17 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
             );
             novos += 1;
           }
-          const p = (
-            await sql`select estoque_saldo, custo_medio, descricao from cd_produtos where id = ${produtoId} for update`
-          )[0];
-          const saldo = Math.max(0, num(p.estoque_saldo));
-          const novoCusto =
-            (saldo * num(p.custo_medio) + item.quantidade * custo) / (saldo + item.quantidade);
-          const novo = await sql`
-            update cd_produtos set estoque_saldo = estoque_saldo + ${item.quantidade}, custo_medio = ${novoCusto}
-            where id = ${produtoId} returning estoque_saldo
-          `;
-          await sql`
-            insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo,
-              nota_entrada, nota_entrada_id, usuario_id)
-            values (${produtoId}, 'entrada_nfe', ${item.quantidade}, ${novo[0].estoque_saldo}, ${custo},
-              ${`NF-e ${rotulo} · ${cab.fornecedorNome}`.slice(0, 240)}, ${rotulo}, ${nota.id}, ${who.userId})
-          `;
+          const p = await moverEstoque(sql, {
+            produtoId,
+            estoqueId,
+            tipo: "entrada_nfe",
+            variacao: item.quantidade,
+            custoUnitario: custo,
+            motivo: `NF-e ${rotulo} · ${cab.fornecedorNome}`,
+            notaEntrada: rotulo,
+            notaEntradaId: nota.id,
+            usuarioId: who.userId,
+          });
           if (cab.fornecedorCnpj && item.codigo)
             await sql`
               insert into cd_produtos_fornecedor (fornecedor_cnpj, codigo, produto_id, fator)
@@ -2201,7 +2519,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
               on conflict (fornecedor_cnpj, codigo)
               do update set produto_id = excluded.produto_id, fator = excluded.fator
             `;
-          itensSalvos.push({ ...item, produtoId, produto: p.descricao, custoUnitario: custo });
+          itensSalvos.push({ ...item, produtoId, produto: p.produto, custoUnitario: custo });
         }
         await sql`update cd_nfe_entrada set itens = ${JSON.stringify(itensSalvos)}::jsonb where id = ${nota.id}`;
         return { id: nota.id, itens: itensSalvos.length, novos };
@@ -2279,30 +2597,23 @@ export const estornarEntrada = createServerFn({ method: "POST" })
       if (nota.status !== "lancada") throw new Error("Esta entrada já foi estornada.");
       const rotulo = nota.serie ? `${nota.numero}/${nota.serie}` : nota.numero;
       const movs = await sql`
-        select produto_id, sum(quantidade) as quantidade from cd_estoque_movimentos
+        select produto_id, estoque_id, sum(quantidade) as quantidade from cd_estoque_movimentos
         where nota_entrada_id = ${data.id} and tipo = 'entrada_nfe'
-        group by produto_id
+        group by produto_id, estoque_id
       `;
       for (const mov of movs) {
-        const p = (
-          await sql`select descricao, unidade, estoque_saldo from cd_produtos where id = ${mov.produto_id} for update`
-        )[0];
-        if (!p) continue;
-        const qtd = num(mov.quantidade);
-        if (num(p.estoque_saldo) < qtd)
-          throw new Error(
-            `Não dá para estornar: parte de ${p.descricao} já saiu do estoque (em estoque: ${fmtQtd(num(p.estoque_saldo))} ${p.unidade}, a nota lançou ${fmtQtd(qtd)}).`,
-          );
-        const novo = await sql`
-          update cd_produtos set estoque_saldo = estoque_saldo - ${qtd} where id = ${mov.produto_id}
-          returning estoque_saldo
-        `;
-        await sql`
-          insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, motivo, nota_entrada,
-            nota_entrada_id, usuario_id)
-          values (${mov.produto_id}, 'estorno_nfe', ${-qtd}, ${novo[0].estoque_saldo},
-            ${`Estorno da NF-e ${rotulo}: ${data.motivo}`.slice(0, 240)}, ${rotulo}, ${data.id}, ${who.userId})
-        `;
+        // rev.64: devolve do mesmo local que recebeu; bloqueia se parte já saiu de lá
+        await moverEstoque(sql, {
+          produtoId: mov.produto_id,
+          estoqueId: mov.estoque_id,
+          tipo: "estorno_nfe",
+          variacao: -num(mov.quantidade),
+          motivo: `Estorno da NF-e ${rotulo}: ${data.motivo}`,
+          notaEntrada: rotulo,
+          notaEntradaId: data.id,
+          usuarioId: who.userId,
+          mensagemFalta: "Não dá para estornar: parte já saiu do estoque",
+        });
       }
       await sql`
         update cd_nfe_entrada set status = 'estornada', motivo_estorno = ${data.motivo}, estornada_em = now()
@@ -2429,10 +2740,16 @@ export const testarEmail = createServerFn({ method: "POST" })
 export const listCatalogo = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    exigirAlgum(await member(context.userId), ["produtos", "orcamentos"]);
-    const rows = await (await getSql())`
-      select id, descricao, valor, unidade, tipo, controla_estoque, estoque_minimo, estoque_saldo
-      from cd_produtos order by descricao
+    const who = await member(context.userId);
+    exigirAlgum(who, ["produtos", "orcamentos"]);
+    const sql = await getSql();
+    // rev.64: disponibilidade nos locais que o usuário enxerga
+    const ids = (await locaisDoUsuario(sql, who)).map((l) => Number(l.id));
+    const rows = await sql`
+      select p.id, p.descricao, p.valor, p.unidade, p.tipo, p.controla_estoque, p.estoque_minimo,
+             coalesce((select sum(s.saldo) from cd_estoque_saldos s
+                       where s.produto_id = p.id and s.estoque_id = any(${ids})), 0) as estoque_saldo
+      from cd_produtos p order by p.descricao
     `;
     return rows.map((row) => {
       const produto = row.tipo === "produto";

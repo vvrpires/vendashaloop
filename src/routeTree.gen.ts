@@ -21,7 +21,9 @@ import { Route as AppEmpresaRouteImport } from './routes/_app/empresa'
 import { Route as AppEntradaNfeRouteImport } from './routes/_app/entrada-nfe'
 import { Route as AppEquipeRouteImport } from './routes/_app/equipe'
 import { Route as AppEstoqueRouteImport } from './routes/_app/estoque'
+import { Route as AppEstoqueUsuarioRouteImport } from './routes/_app/estoque-usuario'
 import { Route as AppGruposUsuariosRouteImport } from './routes/_app/grupos-usuarios'
+import { Route as AppLocaisEstoqueRouteImport } from './routes/_app/locais-estoque'
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
 import { Route as AppPainelRouteImport } from './routes/_app/painel'
 import { Route as AppPerfisRouteImport } from './routes/_app/perfis'
@@ -90,9 +92,19 @@ const AppEstoqueRoute = AppEstoqueRouteImport.update({
   path: '/estoque',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppEstoqueUsuarioRoute = AppEstoqueUsuarioRouteImport.update({
+  id: '/estoque-usuario',
+  path: '/estoque-usuario',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppGruposUsuariosRoute = AppGruposUsuariosRouteImport.update({
   id: '/grupos-usuarios',
   path: '/grupos-usuarios',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppLocaisEstoqueRoute = AppLocaisEstoqueRouteImport.update({
+  id: '/locais-estoque',
+  path: '/locais-estoque',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppOrcamentosRoute = AppOrcamentosRouteImport.update({
@@ -148,7 +160,9 @@ export interface FileRoutesByFullPath {
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
+  '/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
   '/perfis': typeof AppPerfisRoute
@@ -170,7 +184,9 @@ export interface FileRoutesByTo {
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
+  '/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
   '/perfis': typeof AppPerfisRoute
@@ -194,7 +210,9 @@ export interface FileRoutesById {
   '/_app/entrada-nfe': typeof AppEntradaNfeRoute
   '/_app/equipe': typeof AppEquipeRoute
   '/_app/estoque': typeof AppEstoqueRoute
+  '/_app/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/_app/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/_app/locais-estoque': typeof AppLocaisEstoqueRoute
   '/_app/orcamentos': typeof AppOrcamentosRoute
   '/_app/painel': typeof AppPainelRoute
   '/_app/perfis': typeof AppPerfisRoute
@@ -218,7 +236,9 @@ export interface FileRouteTypes {
     | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
+    | '/estoque-usuario'
     | '/grupos-usuarios'
+    | '/locais-estoque'
     | '/orcamentos'
     | '/painel'
     | '/perfis'
@@ -240,7 +260,9 @@ export interface FileRouteTypes {
     | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
+    | '/estoque-usuario'
     | '/grupos-usuarios'
+    | '/locais-estoque'
     | '/orcamentos'
     | '/painel'
     | '/perfis'
@@ -263,7 +285,9 @@ export interface FileRouteTypes {
     | '/_app/entrada-nfe'
     | '/_app/equipe'
     | '/_app/estoque'
+    | '/_app/estoque-usuario'
     | '/_app/grupos-usuarios'
+    | '/_app/locais-estoque'
     | '/_app/orcamentos'
     | '/_app/painel'
     | '/_app/perfis'
@@ -368,11 +392,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEstoqueRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/estoque-usuario': {
+      id: '/_app/estoque-usuario'
+      path: '/estoque-usuario'
+      fullPath: '/estoque-usuario'
+      preLoaderRoute: typeof AppEstoqueUsuarioRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/grupos-usuarios': {
       id: '/_app/grupos-usuarios'
       path: '/grupos-usuarios'
       fullPath: '/grupos-usuarios'
       preLoaderRoute: typeof AppGruposUsuariosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/locais-estoque': {
+      id: '/_app/locais-estoque'
+      path: '/locais-estoque'
+      fullPath: '/locais-estoque'
+      preLoaderRoute: typeof AppLocaisEstoqueRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/orcamentos': {
@@ -444,7 +482,9 @@ interface AppRouteRouteChildren {
   AppEntradaNfeRoute: typeof AppEntradaNfeRoute
   AppEquipeRoute: typeof AppEquipeRoute
   AppEstoqueRoute: typeof AppEstoqueRoute
+  AppEstoqueUsuarioRoute: typeof AppEstoqueUsuarioRoute
   AppGruposUsuariosRoute: typeof AppGruposUsuariosRoute
+  AppLocaisEstoqueRoute: typeof AppLocaisEstoqueRoute
   AppOrcamentosRoute: typeof AppOrcamentosRoute
   AppPainelRoute: typeof AppPainelRoute
   AppPerfisRoute: typeof AppPerfisRoute
@@ -463,7 +503,9 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppEntradaNfeRoute: AppEntradaNfeRoute,
   AppEquipeRoute: AppEquipeRoute,
   AppEstoqueRoute: AppEstoqueRoute,
+  AppEstoqueUsuarioRoute: AppEstoqueUsuarioRoute,
   AppGruposUsuariosRoute: AppGruposUsuariosRoute,
+  AppLocaisEstoqueRoute: AppLocaisEstoqueRoute,
   AppOrcamentosRoute: AppOrcamentosRoute,
   AppPainelRoute: AppPainelRoute,
   AppPerfisRoute: AppPerfisRoute,

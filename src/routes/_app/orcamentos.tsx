@@ -12,6 +12,7 @@ import { imagemPadrao } from "@/lib/imagens-padrao";
 import { emitirNota } from "@/lib/nfe.functions";
 import { pode } from "@/lib/permissoes";
 import {
+  meusLocais,
   assignOsNumero,
   deleteOrcamento,
   ensureProfile,
@@ -116,13 +117,17 @@ export function OrcamentosPage() {
     venda: true,
     nota: true,
   });
+  // rev.64: locais de estoque do usuário (com mais de um, escolhe de onde sai a venda)
+  const [locais, setLocais] = useState([]);
   async function reload() {
-    const [list, people, catalog, company] = await Promise.all([
+    const [list, people, catalog, company, meus] = await Promise.all([
       listOrcamentos(),
       listClientes(),
       listProdutos(),
       getEmpresa(),
+      meusLocais().catch(() => []),
     ]);
+    setLocais(meus);
     setRows(list);
     setClientes(people);
     setProdutos(catalog);
@@ -575,7 +580,22 @@ export function OrcamentosPage() {
           <Card className="no-print">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">Itens</h2>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {locais.length > 1 ? (
+                  <SelectInput
+                    className="w-56"
+                    aria-label="Local de estoque"
+                    title="Local de estoque de onde sai a venda"
+                    value={draft.estoqueId || (locais.find((l) => l.padrao) ?? locais[0]).id}
+                    onChange={(e) => setDraft({ ...draft, estoqueId: e.target.value })}
+                  >
+                    {locais.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        Estoque: {l.nome}
+                      </option>
+                    ))}
+                  </SelectInput>
+                ) : null}
                 <SelectInput
                   className="w-56"
                   value=""
