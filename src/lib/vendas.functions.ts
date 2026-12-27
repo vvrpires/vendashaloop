@@ -8,6 +8,7 @@ import { NOMES_MODELOS } from "@/lib/modelos-tema";
 import { minutosValidos } from "@/lib/tempo-sessao";
 import { cnpjValido, documentoValido } from "@/lib/documento";
 import { XMLParser } from "fast-xml-parser";
+import { caixaAlta } from "@/lib/mascaras";
 
 const ADMIN_EMAIL = "admin@haloop.com.br";
 const ADMIN_PASSWORD = "admin";
@@ -50,7 +51,7 @@ function parseItens(value) {
     .map((row) => {
       const item = row;
       return {
-        desc: clip(item.desc, 240),
+        desc: caixaAlta(clip(item.desc, 240)),
         qtd: Math.max(0, num(item.qtd)),
         unit: Math.max(0, num(item.unit)),
         // rev.55: código do produto do Catálogo (quando o item veio do Catálogo)
@@ -477,7 +478,7 @@ export const saveEmpresa = createServerFn({ method: "POST" })
   .validator((input) => {
     const row = input ?? {};
     // rev.42: Minha empresa em CAIXA ALTA (menos o e-mail)
-    const alta = (valor, max) => clip(valor, max).toLocaleUpperCase("pt-BR");
+    const alta = (valor, max) => caixaAlta(clip(valor, max));
     const nome = alta(row.nome, 120);
     return {
       ...emptyEmpresa(),
@@ -614,7 +615,7 @@ export const saveCliente = createServerFn({ method: "POST" })
   .validator((input) => {
     const row = input ?? {};
     // rev.42: cadastro de clientes em CAIXA ALTA (menos o e-mail)
-    const alta = (valor, max) => clip(valor, max).toLocaleUpperCase("pt-BR");
+    const alta = (valor, max) => caixaAlta(clip(valor, max));
     const nome = alta(row.nome, 140);
     if (!nome) throw new Error("Informe o nome do cliente.");
     // rev.52: confere os dígitos do CPF/CNPJ
@@ -707,7 +708,7 @@ export const saveProduto = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     const row = input ?? {};
-    const descricao = clip(row.descricao, 180).toLocaleUpperCase("pt-BR"); // rev.42: caixa alta
+    const descricao = caixaAlta(clip(row.descricao, 180)); // rev.42: caixa alta
     if (!descricao) throw new Error("Informe a descrição.");
     return {
       id: clip(row.id, 80),
@@ -780,7 +781,7 @@ function readOrcInput(input, requireId) {
     data,
     validade: Math.min(365, Math.max(1, Math.round(num(row.validade) || 15))),
     status: asStatus(row.status),
-    clienteNome: clip(row.clienteNome, 140),
+    clienteNome: caixaAlta(clip(row.clienteNome, 140)),
     clienteDoc: (() => {
       const doc = clip(row.clienteDoc, 32);
       // rev.52: confere os dígitos do CPF/CNPJ do cliente no orçamento
@@ -789,7 +790,7 @@ function readOrcInput(input, requireId) {
     })(),
     clienteTelefone: clip(row.clienteTelefone, 32),
     clienteEmail: clip(row.clienteEmail, 120),
-    clienteEndereco: clip(row.clienteEndereco, 200),
+    clienteEndereco: caixaAlta(clip(row.clienteEndereco, 200)),
     itens,
     desconto: Math.max(0, num(row.desconto)),
     descontoPct: Math.min(100, Math.max(0, num(row.descontoPct))),
@@ -797,7 +798,7 @@ function readOrcInput(input, requireId) {
     pagamento: asPay(row.pagamento),
     pagStatus: asPag(row.pagStatus),
     valorPago: Math.max(0, num(row.valorPago)),
-    observacoes: clip(row.observacoes, 2e3),
+    observacoes: caixaAlta(clip(row.observacoes, 2e3)),
     numero: clip(row.numero, 32),
   };
 }
@@ -1477,7 +1478,7 @@ export const saveTema = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     const row = input ?? {};
-    const nome = clip(row.nome, 40).toLocaleUpperCase("pt-BR");
+    const nome = caixaAlta(clip(row.nome, 40));
     if (nome.length < 2) throw new Error("Informe o nome do tema.");
     // rev.46: os temas padrão não podem ser substituídos nem modificados
     if (NOMES_MODELOS.includes(nome)) throw new Error("Esse nome é de um tema padrão. Escolha outro nome.");
@@ -1867,7 +1868,7 @@ function lerNfeCompra(xml) {
       item: Number(det?.["@_nItem"] ?? i + 1),
       codigo: textoXml(prod.cProd).trim().slice(0, 60),
       ean: so(textoXml(prod.cEAN)).slice(0, 14),
-      descricao: textoXml(prod.xProd).trim().toLocaleUpperCase("pt-BR").slice(0, 140),
+      descricao: caixaAlta(textoXml(prod.xProd).trim()).slice(0, 140),
       ncm: so(textoXml(prod.NCM)).slice(0, 8),
       cfop: so(textoXml(prod.CFOP)).slice(0, 4),
       unidadeNota: textoXml(prod.uCom).trim().toUpperCase().slice(0, 6),
@@ -1884,7 +1885,7 @@ function lerNfeCompra(xml) {
     numero: so(textoXml(ide.nNF)),
     serie: so(textoXml(ide.serie)),
     emissao: textoXml(ide.dhEmi || ide.dEmi).slice(0, 10),
-    fornecedorNome: textoXml(emit.xNome).trim().toLocaleUpperCase("pt-BR").slice(0, 140),
+    fornecedorNome: caixaAlta(textoXml(emit.xNome).trim()).slice(0, 140),
     fornecedorCnpj: so(textoXml(emit.CNPJ || emit.CPF)),
     destinatarioDoc: so(textoXml(dest.CNPJ || dest.CPF)),
     valorTotal: r2(textoXml(inf.total?.ICMSTot?.vNF)),
@@ -1966,7 +1967,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
     const itens = (Array.isArray(row.itens) ? row.itens : []).slice(0, 500).map((item, i) => {
       const quantidade = r3(item?.quantidade);
       const total = r2(item?.total);
-      const descricao = clip(item?.descricao, 140).toLocaleUpperCase("pt-BR");
+      const descricao = caixaAlta(clip(item?.descricao, 140));
       const linha = `Item ${i + 1}${descricao ? ` (${descricao})` : ""}`;
       if (quantidade <= 0) throw new Error(`${linha}: informe a quantidade que entra no estoque.`);
       if (total < 0) throw new Error(`${linha}: custo inválido.`);
@@ -1993,7 +1994,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
         numero: so(cab.numero).slice(0, 9),
         serie: so(cab.serie).slice(0, 3),
         emissao: /^\d{4}-\d{2}-\d{2}$/.test(String(cab.emissao ?? "")) ? cab.emissao : "",
-        fornecedorNome: clip(cab.fornecedorNome, 140).toLocaleUpperCase("pt-BR"),
+        fornecedorNome: caixaAlta(clip(cab.fornecedorNome, 140)),
         fornecedorCnpj: so(cab.fornecedorCnpj).slice(0, 14),
         valorTotal: r2(cab.valorTotal),
       },
@@ -2158,7 +2159,7 @@ export const baixarXmlEntrada = createServerFn({ method: "POST" })
 export const estornarEntrada = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
-    const motivo = clip(input?.motivo, 240).toLocaleUpperCase("pt-BR");
+    const motivo = caixaAlta(clip(input?.motivo, 240));
     if (motivo.length < 3) throw new Error("Informe o motivo do estorno.");
     return { id: so(input?.id).slice(0, 12), motivo };
   })

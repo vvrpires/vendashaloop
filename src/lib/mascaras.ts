@@ -4,9 +4,17 @@ export function soDigitos(valor: string): string {
   return String(valor ?? "").replace(/\D/g, "");
 }
 
-/** Texto em CAIXA ALTA (todos os campos, menos e-mail). */
+/** rev.58: tira acentos e cedilha (SOLUÇÕES -> SOLUCOES, AÇÃO -> ACAO). */
+export function semAcento(valor: string): string {
+  return String(valor ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[ºª°]/g, (c) => (c === "ª" ? "A" : "O"));
+}
+
+/** Texto em CAIXA ALTA e sem acentos/ç (todos os campos, menos e-mail, senha, login e título da aba). */
 export function caixaAlta(valor: string): string {
-  return String(valor ?? "").toLocaleUpperCase("pt-BR");
+  return semAcento(valor).toLocaleUpperCase("pt-BR");
 }
 
 /** CPF 000.000.000-00 (até 11 dígitos) ou CNPJ 00.000.000/0000-00 (12 a 14 dígitos). */

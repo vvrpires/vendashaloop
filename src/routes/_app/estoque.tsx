@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { comCarregando } from "@/lib/carregando";
+import { caixaAlta } from "@/lib/mascaras";
 import { brl } from "@/lib/money";
 import { listEstoque, listMovimentos, movimentarEstoque } from "@/lib/vendas.functions";
 
@@ -161,7 +162,7 @@ export function EstoquePage() {
               value={form.motivo}
               maxLength={240}
               placeholder={form.tipo === "entrada" ? "Ex.: compra" : "Ex.: avaria, uso interno"}
-              onChange={(e) => setForm({ ...form, motivo: e.target.value.toLocaleUpperCase("pt-BR") })}
+              onChange={(e) => setForm({ ...form, motivo: caixaAlta(e.target.value) })}
             />
           </Field>
           <div className="flex items-end sm:col-span-6">

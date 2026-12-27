@@ -1,5 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createFiscalProvider, inutilizar, renderNfseNacionalDanfse } from "@adatechnology/fiscal-provider";
+import {
+  createFiscalProvider,
+  inutilizar,
+  parseNfseNacionalXmlForDanfse,
+  renderNfseNacionalDanfse,
+} from "@adatechnology/fiscal-provider";
 import { gerarPDF, gerarPDFNFSe } from "@alexssmusica/node-pdf-nfe";
 import forge from "node-forge";
 import { SignedXml } from "xml-crypto";
@@ -7,6 +12,8 @@ import { XMLParser } from "fast-xml-parser";
 import nodeHTTPS from "node:https";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import QRCode from "qrcode";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
 import { num } from "@/lib/money";
@@ -629,9 +636,11 @@ export const listarNotas = createServerFn({ method: "GET" })
     const sql = await getSql();
     await exigirAcessoNota(sql, context.userId, data.id);
     const rows = await sql`
-      select id, tipo, ambiente, numero, serie, chave, status, (xml <> '') as tem_xml, created_at, cancelada_em,
-             justificativa_cancelamento
-      from notas_fiscais where orcamento_id = ${data.id} order by created_at
+      select n.id, n.tipo, n.ambiente, n.numero, n.serie, n.chave, n.status, (n.xml <> '') as tem_xml, n.created_at,
+             n.cancelada_em, n.justificativa_cancelamento, o.cliente_nome, o.cliente_email, o.cliente_telefone
+      from notas_fiscais n
+      left join orcamentos o on o.id::text = n.orcamento_id
+      where n.orcamento_id = ${data.id} order by n.created_at
     `;
     return rows.map((row) => ({
       id: String(row.id),
@@ -645,8 +654,65 @@ export const listarNotas = createServerFn({ method: "GET" })
       emitidaEm: row.created_at ? new Date(row.created_at).toISOString() : "",
       canceladaEm: row.cancelada_em ? new Date(row.cancelada_em).toISOString() : "",
       justificativa: String(row.justificativa_cancelamento ?? ""),
+      clienteNome: String(row.cliente_nome ?? ""),
+      clienteEmail: String(row.cliente_email ?? ""),
+      clienteTelefone: String(row.cliente_telefone ?? ""),
     }));
   });
+
+// rev.58: arquivo da nota (PDF ou XML) reaproveitado no download, no e-mail e no link do WhatsApp.
+async function xmlDaNota(sql, nota) {
+  let xml = String(nota.xml ?? "");
+  if (!xml && nota.tipo === "nfse" && nota.chave) {
+    xml = await buscarXmlNfse(nota.chave, nota.ambiente);
+    await sql`update notas_fiscais set xml = ${xml} where id = ${nota.id}`;
+  }
+  if (!xml)
+    throw new Error(
+      "O XML desta NF-e não foi guardado (ela foi emitida antes desta versão). Consulte pela chave no portal da NF-e.",
+    );
+  return xml;
+}
+
+async function arquivoDaNota(sql, nota, formato) {
+  const nomeBase = `${nota.tipo === "nfe" ? "NF-e" : "NFS-e"}-${nota.numero}`;
+  if (formato === "xml-cancelamento") {
+    if (nota.status !== "cancelada") throw new Error("Esta nota não está cancelada.");
+    if (!nota.xml_cancelamento && nota.tipo === "nfe" && nota.chave) {
+      // notas canceladas antes de o sistema guardar o evento: busca na SEFAZ
+      const xml = await buscarCancelamentoNfe(nota.chave, nota.ambiente);
+      await sql`update notas_fiscais set xml_cancelamento = ${xml} where id = ${nota.id}`;
+      nota.xml_cancelamento = xml;
+    }
+    if (!nota.xml_cancelamento) throw new Error("Esta nota não tem XML de cancelamento.");
+    return {
+      nome: `${nomeBase}-cancelamento.xml`,
+      tipo: "application/xml",
+      buffer: Buffer.from(nota.xml_cancelamento, "utf8"),
+    };
+  }
+  const xml = await xmlDaNota(sql, nota);
+  if (formato === "xml")
+    return { nome: `${nomeBase}.xml`, tipo: "application/xml", buffer: Buffer.from(xml, "utf8") };
+  const cancelada = nota.status === "cancelada";
+  let pdf;
+  if (nota.tipo === "nfe") {
+    pdf = await pdfParaBuffer(await gerarPDF(xml, { pathLogo: await logoDoPdf(sql), cancelada }));
+  } else if (cancelada) {
+    // DANFSe com o carimbo CANCELADA (o XML autorizado não traz o cancelamento)
+    const caminho = await logoDoPdf(sql);
+    const resultado = await renderNfseNacionalDanfse({
+      xml,
+      cancelled: true,
+      logo: caminho ? readFileSync(caminho) : null,
+      notice: "Gerado pelo sistema a partir do XML autorizado da NFS-e.",
+    });
+    pdf = resultado.bytes;
+  } else {
+    pdf = await pdfParaBuffer(await gerarPDFNFSe(xml, {}));
+  }
+  return { nome: `${nomeBase}.pdf`, tipo: "application/pdf", buffer: Buffer.from(pdf) };
+}
 
 export const baixarNota = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -658,55 +724,8 @@ export const baixarNota = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const sql = await getSql();
     const nota = await notaDoUsuario(sql, context.userId, data.notaId);
-    const nomeBase = `${nota.tipo === "nfe" ? "NF-e" : "NFS-e"}-${nota.numero}`;
-    if (data.formato === "xml-cancelamento") {
-      if (nota.status !== "cancelada") throw new Error("Esta nota não está cancelada.");
-      if (!nota.xml_cancelamento && nota.tipo === "nfe" && nota.chave) {
-        // notas canceladas antes de o sistema guardar o evento: busca na SEFAZ
-        const xml = await buscarCancelamentoNfe(nota.chave, nota.ambiente);
-        await sql`update notas_fiscais set xml_cancelamento = ${xml} where id = ${nota.id}`;
-        nota.xml_cancelamento = xml;
-      }
-      if (!nota.xml_cancelamento) throw new Error("Esta nota não tem XML de cancelamento.");
-      return {
-        nome: `${nomeBase}-cancelamento.xml`,
-        tipo: "application/xml",
-        base64: Buffer.from(nota.xml_cancelamento, "utf8").toString("base64"),
-      };
-    }
-    let xml = String(nota.xml ?? "");
-    if (!xml && nota.tipo === "nfse" && nota.chave) {
-      xml = await buscarXmlNfse(nota.chave, nota.ambiente);
-      await sql`update notas_fiscais set xml = ${xml} where id = ${nota.id}`;
-    }
-    if (!xml)
-      throw new Error(
-        "O XML desta NF-e não foi guardado (ela foi emitida antes desta versão). Consulte pela chave no portal da NF-e.",
-      );
-    if (data.formato === "xml")
-      return {
-        nome: `${nomeBase}.xml`,
-        tipo: "application/xml",
-        base64: Buffer.from(xml, "utf8").toString("base64"),
-      };
-    const cancelada = nota.status === "cancelada";
-    let pdf;
-    if (nota.tipo === "nfe") {
-      pdf = await pdfParaBuffer(await gerarPDF(xml, { pathLogo: await logoDoPdf(sql), cancelada }));
-    } else if (cancelada) {
-      // DANFSe com o carimbo CANCELADA (o XML autorizado não traz o cancelamento)
-      const caminho = await logoDoPdf(sql);
-      const resultado = await renderNfseNacionalDanfse({
-        xml,
-        cancelled: true,
-        logo: caminho ? readFileSync(caminho) : null,
-        notice: "Gerado pelo sistema a partir do XML autorizado da NFS-e.",
-      });
-      pdf = resultado.bytes;
-    } else {
-      pdf = await pdfParaBuffer(await gerarPDFNFSe(xml, {}));
-    }
-    return { nome: `${nomeBase}.pdf`, tipo: "application/pdf", base64: Buffer.from(pdf).toString("base64") };
+    const arquivo = await arquivoDaNota(sql, nota, data.formato);
+    return { nome: arquivo.nome, tipo: arquivo.tipo, base64: arquivo.buffer.toString("base64") };
   });
 
 export const cancelarNota = createServerFn({ method: "POST" })
@@ -869,4 +888,265 @@ export const inutilizarNfe = createServerFn({ method: "POST" })
     // se a faixa inutilizada é a próxima numeração, o sistema pula para depois dela
     await sql`update empresa set proximo_nfe = ${data.fim + 1} where id = 1 and proximo_nfe between ${data.inicio} and ${data.fim}`;
     return { ok: true, protocolo: resultado.protocolo ?? "" };
+  });
+
+// ---------------------------------------------------------------------------
+// rev.58: opções da nota — compartilhar (e-mail/WhatsApp), impressão térmica e link público do PDF
+// ---------------------------------------------------------------------------
+
+const FORMAS_PAGAMENTO = {
+  "01": "Dinheiro",
+  "02": "Cheque",
+  "03": "Cartão de crédito",
+  "04": "Cartão de débito",
+  "05": "Crédito loja",
+  "10": "Vale alimentação",
+  "11": "Vale refeição",
+  "12": "Vale presente",
+  "13": "Vale combustível",
+  "15": "Boleto",
+  "16": "Depósito",
+  "17": "PIX",
+  "18": "Transferência",
+  "19": "Fidelidade",
+  "90": "Sem pagamento",
+  "99": "Outros",
+};
+const txt = (valor) =>
+  valor === undefined || valor === null
+    ? ""
+    : typeof valor === "object"
+      ? String(valor["#text"] ?? "")
+      : String(valor);
+const lista = (valor) => (Array.isArray(valor) ? valor : valor ? [valor] : []);
+const enderecoNfe = (e) =>
+  [
+    [txt(e?.xLgr), txt(e?.nro)].filter(Boolean).join(", "),
+    txt(e?.xBairro),
+    [txt(e?.xMun), txt(e?.UF)].filter(Boolean).join("/"),
+  ]
+    .filter(Boolean)
+    .join(" - ");
+const CONSULTA_NFSE = "https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=";
+const CONSULTA_NFE = "https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo";
+
+// Resumo da nota lido do XML autorizado (para o cupom térmico, o e-mail e o WhatsApp).
+function resumoDaNota(nota, xml) {
+  const base = {
+    tipo: nota.tipo,
+    status: nota.status,
+    numero: String(nota.numero ?? ""),
+    serie: String(nota.serie ?? ""),
+    chave: String(nota.chave ?? ""),
+    protocolo: String(nota.protocolo ?? ""),
+    homologacao: nota.ambiente !== "producao",
+  };
+  if (nota.tipo === "nfse") {
+    const d = parseNfseNacionalXmlForDanfse(xml);
+    const valor = num(d.amounts.net) || num(d.amounts.service);
+    return {
+      ...base,
+      numero: d.number || base.numero,
+      chave: d.accessKey || base.chave,
+      homologacao: d.environment === "homologation",
+      emissao: d.issuedAt,
+      emitente: {
+        nome: d.emitter.name,
+        doc: d.emitter.taxId,
+        ie: "",
+        im: d.emitter.municipalRegistration,
+        endereco: d.emitter.address,
+        contato: d.emitter.contact,
+      },
+      destinatario: { nome: d.taker.name, doc: d.taker.taxId },
+      itens: [{ descricao: d.service.description, qtd: 1, unidade: "SV", unitario: valor, total: valor }],
+      totais: { produtos: num(d.amounts.service), desconto: 0, frete: 0, total: valor },
+      pagamentos: [],
+      municipio: d.service.municipality,
+      consulta: `${CONSULTA_NFSE}${d.accessKey}`,
+    };
+  }
+  const doc = new XMLParser({
+    ignoreAttributes: false,
+    attributeNamePrefix: "@_",
+    removeNSPrefix: true,
+    parseTagValue: false,
+  }).parse(xml);
+  const inf = (doc?.nfeProc?.NFe ?? doc?.NFe)?.infNFe;
+  if (!inf) throw new Error("Não consegui ler o XML desta NF-e.");
+  const prot = doc?.nfeProc?.protNFe?.infProt ?? {};
+  const emit = inf.emit ?? {};
+  const dest = inf.dest ?? {};
+  const tot = inf.total?.ICMSTot ?? {};
+  return {
+    ...base,
+    numero: txt(inf.ide?.nNF) || base.numero,
+    serie: txt(inf.ide?.serie) || base.serie,
+    chave: digits$1(txt(inf["@_Id"])) || base.chave,
+    protocolo: txt(prot.nProt) || base.protocolo,
+    homologacao: txt(inf.ide?.tpAmb) === "2",
+    emissao: txt(inf.ide?.dhEmi),
+    emitente: {
+      nome: txt(emit.xNome),
+      doc: txt(emit.CNPJ || emit.CPF),
+      ie: txt(emit.IE),
+      im: "",
+      endereco: enderecoNfe(emit.enderEmit),
+      contato: txt(emit.enderEmit?.fone),
+    },
+    destinatario: { nome: txt(dest.xNome), doc: txt(dest.CNPJ || dest.CPF) },
+    itens: lista(inf.det).map((det) => ({
+      descricao: txt(det?.prod?.xProd),
+      qtd: num(txt(det?.prod?.qCom)),
+      unidade: txt(det?.prod?.uCom),
+      unitario: num(txt(det?.prod?.vUnCom)),
+      total: num(txt(det?.prod?.vProd)),
+    })),
+    totais: {
+      produtos: num(txt(tot.vProd)),
+      desconto: num(txt(tot.vDesc)),
+      frete: num(txt(tot.vFrete)),
+      total: num(txt(tot.vNF)),
+    },
+    pagamentos: lista(inf.pag?.detPag).map((p) => ({
+      forma: FORMAS_PAGAMENTO[txt(p?.tPag)] ?? "Outros",
+      valor: num(txt(p?.vPag)),
+    })),
+    municipio: txt(emit.enderEmit?.xMun),
+    consulta: CONSULTA_NFE,
+  };
+}
+
+// Link público do PDF (para o WhatsApp): assinado com o BETTER_AUTH_SECRET e válido por 30 dias.
+function assinatura(corpo) {
+  const segredo = process.env.BETTER_AUTH_SECRET;
+  if (!segredo) throw new Error("BETTER_AUTH_SECRET não está no .env do servidor.");
+  return createHmac("sha256", `haloop-nota:${segredo}`).update(corpo).digest("base64url").slice(0, 32);
+}
+function tokenDaNota(id) {
+  const corpo = Buffer.from(`${id}.${Math.floor(Date.now() / 1000) + 30 * 86400}`).toString("base64url");
+  return `${corpo}.${assinatura(corpo)}`;
+}
+// chamada pela rota /api/nota/<token>.pdf (no servidor); o token assinado é a autorização
+export const pdfNotaPublica = createServerFn({ method: "POST" })
+  .validator((input) => ({ token: String(input?.token ?? "").slice(0, 200) }))
+  .handler(async ({ data }) => {
+    const [corpo, sig] = data.token.replace(/\.pdf$/i, "").split(".");
+    if (!corpo || !sig) return null;
+    const esperado = assinatura(corpo);
+    if (sig.length !== esperado.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(esperado)))
+      return null;
+    const [id, exp] = Buffer.from(corpo, "base64url").toString("utf8").split(".");
+    if (!id || Number(exp) < Date.now() / 1000) return null;
+    const sql = await getSql();
+    const nota = (await sql`select * from notas_fiscais where id = ${id}`)[0];
+    if (!nota) return null;
+    const arquivo = await arquivoDaNota(sql, nota, "pdf");
+    return { nome: arquivo.nome, base64: arquivo.buffer.toString("base64") };
+  });
+function enderecoPublico() {
+  const base = String(process.env.BETTER_AUTH_URL ?? "").replace(/\/+$/, "");
+  let host = "";
+  try {
+    host = new URL(base).hostname;
+  } catch {
+    host = "";
+  }
+  const privado =
+    !host ||
+    host === "localhost" ||
+    /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    !host.includes(".");
+  return { base, privado };
+}
+
+const valorBr = (n) => num(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const chaveEmBlocos = (chave) => (String(chave).match(/.{1,4}/g) ?? []).join(" ");
+
+export const compartilharNota = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const canal = input?.canal === "whatsapp" ? "whatsapp" : "email";
+    const para = String(input?.para ?? "")
+      .trim()
+      .toLowerCase();
+    if (canal === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(para))
+      throw new Error("Informe um e-mail válido.");
+    let fone = digits$1(para);
+    if (canal === "whatsapp") {
+      if (fone.length === 10 || fone.length === 11) fone = `55${fone}`;
+      if (fone.length < 12 || fone.length > 13)
+        throw new Error("Informe o telefone com DDD (ex.: 63 99999-9999).");
+    }
+    return { notaId: String(input?.notaId ?? "").trim(), canal, para: canal === "email" ? para : fone };
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const nota = await notaDoUsuario(sql, context.userId, data.notaId);
+    const xml = await xmlDaNota(sql, nota);
+    const r = resumoDaNota(nota, xml);
+    const nome = r.tipo === "nfe" ? "NF-e" : "NFS-e";
+    const empresa = (await sql`select nome, email from empresa where id = 1`)[0] ?? {};
+    const emitente = r.emitente.nome || String(empresa.nome ?? "");
+    // na homologação o destinatário vem como "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO..."; usa o nome do orçamento
+    const orc = (await sql`select cliente_nome from orcamentos where id::text = ${nota.orcamento_id}`)[0];
+    const nomeCliente = String(orc?.cliente_nome ?? "") || (r.homologacao ? "" : r.destinatario.nome);
+    const cliente = nomeCliente ? `, ${nomeCliente}` : "";
+    const situacao = r.status === "cancelada" ? " (CANCELADA)" : "";
+    const linhas = [
+      `Olá${cliente}!`,
+      "",
+      `Segue a ${nome} nº ${r.numero}${situacao} emitida por ${emitente}.`,
+      `Valor: ${valorBr(r.totais.total)}`,
+      `Chave de acesso: ${chaveEmBlocos(r.chave)}`,
+    ];
+    if (data.canal === "email") {
+      const pdf = await arquivoDaNota(sql, nota, "pdf");
+      const anexoXml = await arquivoDaNota(sql, nota, "xml");
+      const { enviarEmail } = await import("@/lib/email.server");
+      const texto = [...linhas, "", "O PDF e o XML da nota estão em anexo.", "", emitente].join("\n");
+      const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      await enviarEmail({
+        para: data.para,
+        assunto: `${nome} nº ${r.numero}${situacao} - ${emitente}`,
+        texto,
+        html: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222">${texto
+          .split("\n")
+          .map((l) => (l ? `<p style="margin:0 0 6px">${esc(l)}</p>` : "<br>"))
+          .join("")}</div>`,
+        anexos: [
+          { nome: pdf.nome, conteudo: pdf.buffer, tipo: pdf.tipo },
+          { nome: anexoXml.nome, conteudo: anexoXml.buffer, tipo: anexoXml.tipo },
+        ],
+        responderPara: String(empresa.email ?? ""),
+      });
+      return { ok: true, url: "", aviso: "" };
+    }
+    const { base, privado } = enderecoPublico();
+    const link = base ? `${base}/api/nota/${tokenDaNota(nota.id)}.pdf` : "";
+    const texto = [...linhas, "", link ? `PDF da nota: ${link}` : "", "", emitente].filter((l, i, a) =>
+      l === "" ? a[i - 1] !== "" : true,
+    );
+    return {
+      ok: true,
+      url: `https://wa.me/${data.para}?text=${encodeURIComponent(texto.join("\n").trim())}`,
+      aviso: privado
+        ? "O link do PDF usa o endereço interno do sistema e só abre dentro da rede da empresa."
+        : "",
+    };
+  });
+
+export const dadosImpressao = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ notaId: String(input?.notaId ?? "").trim() }))
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const nota = await notaDoUsuario(sql, context.userId, data.notaId);
+    const r = resumoDaNota(nota, await xmlDaNota(sql, nota));
+    // NFS-e: QR Code da consulta pública oficial; NF-e: a consulta é pela chave de acesso
+    const qrSvg =
+      r.tipo === "nfse"
+        ? await QRCode.toString(r.consulta, { type: "svg", margin: 0, errorCorrectionLevel: "M" })
+        : "";
+    return { ...r, qrSvg };
   });

@@ -25,6 +25,7 @@ import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiNotaTokenRouteImport } from './routes/api/nota/$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -105,6 +106,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiNotaTokenRoute = ApiNotaTokenRouteImport.update({
+  id: '/api/nota/$token',
+  path: '/api/nota/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -122,6 +128,7 @@ export interface FileRoutesByFullPath {
   '/relatorios': typeof AppRelatoriosRoute
   '/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/nota/$token': typeof ApiNotaTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -139,6 +146,7 @@ export interface FileRoutesByTo {
   '/relatorios': typeof AppRelatoriosRoute
   '/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/nota/$token': typeof ApiNotaTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -158,6 +166,7 @@ export interface FileRoutesById {
   '/_app/relatorios': typeof AppRelatoriosRoute
   '/_app/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/nota/$token': typeof ApiNotaTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/relatorios'
     | '/tema'
     | '/api/auth/$'
+    | '/api/nota/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -194,6 +204,7 @@ export interface FileRouteTypes {
     | '/relatorios'
     | '/tema'
     | '/api/auth/$'
+    | '/api/nota/$token'
   id:
     | '__root__'
     | '/'
@@ -212,6 +223,7 @@ export interface FileRouteTypes {
     | '/_app/relatorios'
     | '/_app/tema'
     | '/api/auth/$'
+    | '/api/nota/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -219,6 +231,7 @@ export interface RootRouteChildren {
   AppRouteRoute: typeof AppRouteRouteWithChildren
   LoginRoute: typeof LoginRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiNotaTokenRoute: typeof ApiNotaTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -335,6 +348,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/nota/$token': {
+      id: '/api/nota/$token'
+      path: '/api/nota/$token'
+      fullPath: '/api/nota/$token'
+      preLoaderRoute: typeof ApiNotaTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -377,6 +397,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRouteRoute: AppRouteRouteWithChildren,
   LoginRoute: LoginRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiNotaTokenRoute: ApiNotaTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

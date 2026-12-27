@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { comCarregando } from "@/lib/carregando";
+import { caixaAlta } from "@/lib/mascaras";
 import { brl } from "@/lib/money";
 import { mascaraDocumento as formatarDocumento } from "@/lib/mascaras";
 import {
@@ -267,7 +268,7 @@ export function EntradaNfePage() {
                   <Field label="Fornecedor">
                     <TextInput
                       value={cab.fornecedorNome}
-                      onChange={(e) => setCab("fornecedorNome", e.target.value.toLocaleUpperCase("pt-BR"))}
+                      onChange={(e) => setCab("fornecedorNome", caixaAlta(e.target.value))}
                     />
                   </Field>
                 </div>
@@ -355,9 +356,7 @@ export function EntradaNfePage() {
                           <TextInput
                             placeholder="Descrição do produto"
                             value={item.descricao}
-                            onChange={(e) =>
-                              setItem(index, { descricao: e.target.value.toLocaleUpperCase("pt-BR") })
-                            }
+                            onChange={(e) => setItem(index, { descricao: caixaAlta(e.target.value) })}
                           />
                         ) : (
                           <p className="pt-2.5 text-muted">
@@ -584,7 +583,7 @@ export function EntradaNfePage() {
                                   onChange={(e) =>
                                     setEstorno({
                                       ...estorno,
-                                      motivo: e.target.value.toLocaleUpperCase("pt-BR"),
+                                      motivo: caixaAlta(e.target.value),
                                     })
                                   }
                                 />

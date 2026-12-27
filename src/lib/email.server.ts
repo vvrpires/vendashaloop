@@ -75,7 +75,15 @@ function motivo(err, cfg) {
  * Envia um e-mail. `cfg` opcional (usado no teste antes de salvar); sem ele usa o que está salvo.
  * anexos: [{ nome, conteudo (Buffer ou string), tipo }]
  */
-export async function enviarEmail({ para, assunto, texto = "", html = "", anexos = [], cfg = null }) {
+export async function enviarEmail({
+  para,
+  assunto,
+  texto = "",
+  html = "",
+  anexos = [],
+  cfg = null,
+  responderPara = "",
+}) {
   const c = cfg ?? (await lerSmtp());
   const senha = c.senha ?? decifrarSenha(c.senhaCifrada);
   if (!c.host || !c.usuario || !senha)
@@ -94,6 +102,7 @@ export async function enviarEmail({ para, assunto, texto = "", html = "", anexos
     const info = await transporte.sendMail({
       from: { name: c.remetenteNome || c.usuario, address: c.remetenteEmail || c.usuario },
       to: para,
+      replyTo: responderPara || undefined,
       subject: assunto,
       text: texto || undefined,
       html: html || undefined,
