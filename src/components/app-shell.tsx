@@ -43,6 +43,12 @@ const links = [
     icone: "estoque",
   },
   {
+    to: "/entrada-nfe",
+    label: "Entrada de NF-e",
+    perm: "entrada_nfe",
+    icone: "entrada",
+  },
+  {
     to: "/relatorios",
     label: "Relatórios",
     perm: "relatorios",
@@ -75,6 +81,12 @@ function Icone({ nome }) {
         <>
           <path d="M3 8l9-5 9 5v8l-9 5-9-5z" {...comum} />
           <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
+        </>
+      ) : null}
+      {nome === "entrada" ? (
+        <>
+          <path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" {...comum} />
+          <path d="M12 10v7M9 14l3 3 3-3" {...comum} />
         </>
       ) : null}
       {nome === "painel" ? (

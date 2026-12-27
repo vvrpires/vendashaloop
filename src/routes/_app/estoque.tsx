@@ -20,6 +20,7 @@ const TIPOS_FILTRO = [
   ["venda", "Venda"],
   ["estorno_venda", "Estorno de venda"],
   ["entrada_nfe", "Entrada NF-e"],
+  ["estorno_nfe", "Estorno de entrada NF-e"],
 ];
 const vazio = { produtoId: "", tipo: "entrada", quantidade: "", custoUnitario: 0, motivo: "" };
 
@@ -301,7 +302,7 @@ export function EstoquePage() {
                 {movs.map((m) => (
                   <tr key={m.id} className="border-t border-line">
                     <td className="py-2 pr-3 whitespace-nowrap tabular-nums">{dataHora(m.quando)}</td>
-                    <td className="py-2 pr-3">{m.produto}</td>
+                    <td className="min-w-44 py-2 pr-3">{m.produto}</td>
                     <td className="py-2 pr-3 whitespace-nowrap">{m.tipoNome}</td>
                     <td
                       className={`py-2 pr-3 text-right tabular-nums ${m.quantidade < 0 ? "text-danger" : "text-[#00a8ff]"}`}

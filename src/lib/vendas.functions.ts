@@ -7,6 +7,7 @@ import { PERMISSOES, pode } from "@/lib/permissoes";
 import { NOMES_MODELOS } from "@/lib/modelos-tema";
 import { minutosValidos } from "@/lib/tempo-sessao";
 import { cnpjValido, documentoValido } from "@/lib/documento";
+import { XMLParser } from "fast-xml-parser";
 
 const ADMIN_EMAIL = "admin@haloop.com.br";
 const ADMIN_PASSWORD = "admin";
@@ -1642,6 +1643,7 @@ const TIPOS_MOVIMENTO = {
   venda: "Venda",
   estorno_venda: "Estorno de venda",
   entrada_nfe: "Entrada NF-e",
+  estorno_nfe: "Estorno de entrada NF-e",
 };
 
 export const listEstoque = createServerFn({ method: "GET" })
@@ -1793,4 +1795,411 @@ export const listMovimentos = createServerFn({ method: "GET" })
       notaEntrada: String(row.nota_entrada ?? ""),
       usuario: String(row.usuario ?? ""),
     }));
+  });
+
+// ---------------------------------------------------------------------------
+// rev.56: Entrada de NF-e (compras de fornecedores para revenda)
+// ---------------------------------------------------------------------------
+
+const so = (valor) => String(valor ?? "").replace(/\D/g, "");
+const r2 = (valor) => Math.round(num(valor) * 100) / 100;
+const r3 = (valor) => Math.round(num(valor) * 1000) / 1000;
+
+// unidade comercial da nota -> unidade do Catálogo (CX, MT ou UNI)
+function unidadeCatalogo(unidade) {
+  const u = String(unidade ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "");
+  if (["CX", "CXA", "CAIXA"].includes(u)) return "CX";
+  if (["M", "MT", "MTS", "METRO", "METROS", "ML"].includes(u)) return "MT";
+  return "UNI";
+}
+
+function textoXml(valor) {
+  if (valor === undefined || valor === null) return "";
+  if (typeof valor === "object") return String(valor["#text"] ?? "");
+  return String(valor);
+}
+
+// Lê o XML da NF-e de compra (nfeProc ou NFe) e devolve cabeçalho e itens.
+function lerNfeCompra(xml) {
+  const texto = String(xml ?? "").trim();
+  if (!texto) throw new Error("Arquivo XML vazio.");
+  let doc;
+  try {
+    doc = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "@_",
+      removeNSPrefix: true,
+      parseTagValue: false,
+      isArray: (nome) => nome === "det",
+    }).parse(texto);
+  } catch {
+    throw new Error("Não consegui ler o arquivo. Confira se é o XML da NF-e.");
+  }
+  const nfe = doc?.nfeProc?.NFe ?? doc?.NFe ?? doc?.procNFe?.NFe;
+  const inf = nfe?.infNFe;
+  if (!inf) throw new Error("Esse XML não é de uma NF-e (modelo 55).");
+  const ide = inf.ide ?? {};
+  if (textoXml(ide.mod) && textoXml(ide.mod) !== "55")
+    throw new Error(`Esse XML é do modelo ${textoXml(ide.mod)}; a entrada aceita só NF-e (modelo 55).`);
+  const chave = so(inf["@_Id"]);
+  const prot = doc?.nfeProc?.protNFe?.infProt ?? doc?.procNFe?.protNFe?.infProt;
+  const emit = inf.emit ?? {};
+  const dest = inf.dest ?? {};
+  const itens = (inf.det ?? []).map((det, i) => {
+    const prod = det?.prod ?? {};
+    const imposto = det?.imposto ?? {};
+    const icms = Object.values(imposto.ICMS ?? {})[0] ?? {};
+    const quantidade = r3(textoXml(prod.qCom));
+    // custo de aquisição: produto + frete + seguro + outras - desconto + IPI + ICMS-ST
+    const total = r2(
+      num(textoXml(prod.vProd)) +
+        num(textoXml(prod.vFrete)) +
+        num(textoXml(prod.vSeg)) +
+        num(textoXml(prod.vOutro)) -
+        num(textoXml(prod.vDesc)) +
+        num(textoXml(imposto.IPI?.IPITrib?.vIPI)) +
+        num(textoXml(icms?.vICMSST)),
+    );
+    return {
+      item: Number(det?.["@_nItem"] ?? i + 1),
+      codigo: textoXml(prod.cProd).trim().slice(0, 60),
+      ean: so(textoXml(prod.cEAN)).slice(0, 14),
+      descricao: textoXml(prod.xProd).trim().toLocaleUpperCase("pt-BR").slice(0, 140),
+      ncm: so(textoXml(prod.NCM)).slice(0, 8),
+      cfop: so(textoXml(prod.CFOP)).slice(0, 4),
+      unidadeNota: textoXml(prod.uCom).trim().toUpperCase().slice(0, 6),
+      unidade: unidadeCatalogo(textoXml(prod.uCom)),
+      quantidadeNota: quantidade,
+      quantidade,
+      valorUnitario: num(textoXml(prod.vUnCom)),
+      total,
+    };
+  });
+  if (!itens.length) throw new Error("A nota não tem itens.");
+  return {
+    chave: chave.length === 44 ? chave : "",
+    numero: so(textoXml(ide.nNF)),
+    serie: so(textoXml(ide.serie)),
+    emissao: textoXml(ide.dhEmi || ide.dEmi).slice(0, 10),
+    fornecedorNome: textoXml(emit.xNome).trim().toLocaleUpperCase("pt-BR").slice(0, 140),
+    fornecedorCnpj: so(textoXml(emit.CNPJ || emit.CPF)),
+    destinatarioDoc: so(textoXml(dest.CNPJ || dest.CPF)),
+    valorTotal: r2(textoXml(inf.total?.ICMSTot?.vNF)),
+    situacao: textoXml(prot?.cStat),
+    motivoSituacao: textoXml(prot?.xMotivo),
+    itens,
+  };
+}
+
+async function entradaDuplicada(sql, chave) {
+  if (!chave) return null;
+  return (
+    await sql`
+      select id, numero, created_at from notas_entrada
+      where chave = ${chave} and status = 'lancada' limit 1
+    `
+  )[0];
+}
+const avisoDuplicada = (row) =>
+  `Esta NF-e já foi lançada (entrada nº ${row.id}, em ${new Date(row.created_at).toLocaleDateString("pt-BR")}).`;
+
+export const lerXmlEntrada = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const xml = String(input?.xml ?? "");
+    if (xml.length > 3_000_000) throw new Error("Arquivo grande demais para um XML de NF-e.");
+    return { xml };
+  })
+  .handler(async ({ context, data }) => {
+    exigir(await member(context.userId), "entrada_nfe");
+    const nota = lerNfeCompra(data.xml);
+    const sql = await getSql();
+    const dup = await entradaDuplicada(sql, nota.chave);
+    if (dup) throw new Error(avisoDuplicada(dup));
+    const avisos = [];
+    if (!nota.chave) avisos.push("Não encontrei a chave de acesso no XML.");
+    if (!nota.situacao) avisos.push("O XML não tem o protocolo de autorização da SEFAZ.");
+    else if (!["100", "150"].includes(nota.situacao))
+      avisos.push(`Situação da nota na SEFAZ: ${nota.situacao} - ${nota.motivoSituacao}.`);
+    const empresa = so((await sql`select cnpj from empresa where id = 1`)[0]?.cnpj);
+    if (empresa && nota.destinatarioDoc && empresa !== nota.destinatarioDoc)
+      avisos.push("Esta nota não foi emitida para o CNPJ da sua empresa (Minha empresa).");
+    // sugere o vínculo: 1º pelo código do fornecedor já usado antes, 2º pela mesma descrição
+    const mapa = await sql`
+      select pf.codigo, pf.produto_id::text as produto_id, pf.fator from produtos_fornecedor pf
+      join produtos p on p.id = pf.produto_id and p.tipo = 'produto'
+      where pf.fornecedor_cnpj = ${nota.fornecedorCnpj}
+    `;
+    const porCodigo = new Map(mapa.map((row) => [row.codigo, row]));
+    const produtos = await sql`select id::text as id, descricao from produtos where tipo = 'produto'`;
+    const porDescricao = new Map(produtos.map((row) => [String(row.descricao).trim().toUpperCase(), row.id]));
+    return {
+      ...nota,
+      avisos,
+      itens: nota.itens.map((item) => {
+        const pelaNota = porCodigo.get(item.codigo);
+        const pelaDescricao = porDescricao.get(item.descricao);
+        // usa a mesma conversão da última nota deste fornecedor (ex.: 1 CX = 10 UNI)
+        const fator = pelaNota ? num(pelaNota.fator) || 1 : 1;
+        return {
+          ...item,
+          quantidade: r3(item.quantidadeNota * fator),
+          fator,
+          produtoId: pelaNota?.produto_id || pelaDescricao || "",
+          vinculo: pelaNota ? "codigo" : pelaDescricao ? "descricao" : "",
+        };
+      }),
+    };
+  });
+
+export const confirmarEntrada = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const origem = row.origem === "manual" ? "manual" : "xml";
+    const xml = origem === "xml" ? String(row.xml ?? "") : "";
+    if (xml.length > 3_000_000) throw new Error("Arquivo grande demais para um XML de NF-e.");
+    const cab = row.cabecalho ?? {};
+    const itens = (Array.isArray(row.itens) ? row.itens : []).slice(0, 500).map((item, i) => {
+      const quantidade = r3(item?.quantidade);
+      const total = r2(item?.total);
+      const descricao = clip(item?.descricao, 140).toLocaleUpperCase("pt-BR");
+      const linha = `Item ${i + 1}${descricao ? ` (${descricao})` : ""}`;
+      if (quantidade <= 0) throw new Error(`${linha}: informe a quantidade que entra no estoque.`);
+      if (total < 0) throw new Error(`${linha}: custo inválido.`);
+      const produtoId = so(item?.produtoId).slice(0, 20);
+      if (!produtoId && descricao.length < 2) throw new Error(`${linha}: informe a descrição do produto.`);
+      return {
+        produtoId,
+        codigo: clip(item?.codigo, 60),
+        descricao,
+        ncm: so(item?.ncm).slice(0, 8),
+        unidade: ["CX", "MT", "UNI"].includes(item?.unidade) ? item.unidade : "UNI",
+        quantidade,
+        total,
+        precoVenda: r2(item?.precoVenda),
+        quantidadeNota: r3(item?.quantidadeNota),
+      };
+    });
+    if (!itens.length) throw new Error("Inclua ao menos um item.");
+    return {
+      origem,
+      xml,
+      cabecalho: {
+        chave: so(cab.chave).slice(0, 44),
+        numero: so(cab.numero).slice(0, 9),
+        serie: so(cab.serie).slice(0, 3),
+        emissao: /^\d{4}-\d{2}-\d{2}$/.test(String(cab.emissao ?? "")) ? cab.emissao : "",
+        fornecedorNome: clip(cab.fornecedorNome, 140).toLocaleUpperCase("pt-BR"),
+        fornecedorCnpj: so(cab.fornecedorCnpj).slice(0, 14),
+        valorTotal: r2(cab.valorTotal),
+      },
+      itens,
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigir(who, "entrada_nfe");
+    let cab = data.cabecalho;
+    if (data.origem === "xml") {
+      // os dados da nota vêm do próprio XML, não da tela
+      const nota = lerNfeCompra(data.xml);
+      cab = {
+        chave: nota.chave,
+        numero: nota.numero,
+        serie: nota.serie,
+        emissao: nota.emissao,
+        fornecedorNome: nota.fornecedorNome,
+        fornecedorCnpj: nota.fornecedorCnpj,
+        valorTotal: nota.valorTotal,
+      };
+    } else {
+      if (!cab.numero) throw new Error("Informe o número da nota.");
+      if (!cab.fornecedorNome) throw new Error("Informe o fornecedor.");
+      if (cab.chave && cab.chave.length !== 44) throw new Error("A chave de acesso tem 44 números.");
+      if (cab.fornecedorCnpj && !documentoValido(cab.fornecedorCnpj))
+        throw new Error("CNPJ/CPF do fornecedor inválido. Confira os números.");
+      if (!cab.valorTotal) cab.valorTotal = r2(data.itens.reduce((soma, item) => soma + item.total, 0));
+    }
+    const rotulo = cab.serie ? `${cab.numero}/${cab.serie}` : cab.numero;
+    try {
+      return await emTransacao(async (sql) => {
+        const dup = await entradaDuplicada(sql, cab.chave);
+        if (dup) throw new Error(avisoDuplicada(dup));
+        const itensSalvos = [];
+        const nota = (
+          await sql`
+            insert into notas_entrada (chave, numero, serie, emissao, fornecedor_nome, fornecedor_cnpj,
+              valor_total, origem, xml, usuario_id)
+            values (${cab.chave}, ${cab.numero}, ${cab.serie}, ${cab.emissao || null}, ${cab.fornecedorNome},
+              ${cab.fornecedorCnpj}, ${cab.valorTotal}, ${data.origem}, ${data.xml || null}, ${who.userId})
+            returning id
+          `
+        )[0];
+        let novos = 0;
+        for (const item of data.itens) {
+          const custo = item.total / item.quantidade;
+          let produtoId = item.produtoId;
+          if (produtoId) {
+            const atual = (
+              await sql`select id, tipo, descricao from produtos where id = ${produtoId} for update`
+            )[0];
+            if (!atual) throw new Error(`Produto ${item.descricao} não encontrado no Catálogo.`);
+            if (atual.tipo !== "produto")
+              throw new Error(`${atual.descricao} é um serviço e não pode receber entrada de estoque.`);
+            await sql`
+              update produtos set controla_estoque = true,
+                valor = case when ${item.precoVenda} > 0 then ${item.precoVenda} else valor end
+              where id = ${produtoId}
+            `;
+          } else {
+            produtoId = String(
+              (
+                await sql`
+                  insert into produtos (descricao, valor, unidade, tipo, ncm, cfop, cst, controla_estoque,
+                    estoque_minimo, created_by)
+                  values (${item.descricao}, ${item.precoVenda}, ${item.unidade}, 'produto', ${item.ncm},
+                    '5102', '102', true, 0, ${who.userId})
+                  returning id
+                `
+              )[0].id,
+            );
+            novos += 1;
+          }
+          const p = (
+            await sql`select estoque_saldo, custo_medio, descricao from produtos where id = ${produtoId} for update`
+          )[0];
+          const saldo = Math.max(0, num(p.estoque_saldo));
+          const novoCusto =
+            (saldo * num(p.custo_medio) + item.quantidade * custo) / (saldo + item.quantidade);
+          const novo = await sql`
+            update produtos set estoque_saldo = estoque_saldo + ${item.quantidade}, custo_medio = ${novoCusto}
+            where id = ${produtoId} returning estoque_saldo
+          `;
+          await sql`
+            insert into estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo,
+              nota_entrada, nota_entrada_id, usuario_id)
+            values (${produtoId}, 'entrada_nfe', ${item.quantidade}, ${novo[0].estoque_saldo}, ${custo},
+              ${`NF-e ${rotulo} · ${cab.fornecedorNome}`.slice(0, 240)}, ${rotulo}, ${nota.id}, ${who.userId})
+          `;
+          if (cab.fornecedorCnpj && item.codigo)
+            await sql`
+              insert into produtos_fornecedor (fornecedor_cnpj, codigo, produto_id, fator)
+              values (${cab.fornecedorCnpj}, ${item.codigo}, ${produtoId},
+                ${item.quantidadeNota > 0 ? item.quantidade / item.quantidadeNota : 1})
+              on conflict (fornecedor_cnpj, codigo)
+              do update set produto_id = excluded.produto_id, fator = excluded.fator
+            `;
+          itensSalvos.push({ ...item, produtoId, produto: p.descricao, custoUnitario: custo });
+        }
+        await sql`update notas_entrada set itens = ${JSON.stringify(itensSalvos)}::jsonb where id = ${nota.id}`;
+        return { id: nota.id, itens: itensSalvos.length, novos };
+      });
+    } catch (err) {
+      if (String(err?.code) === "23505") throw new Error("Esta NF-e já foi lançada.");
+      throw err;
+    }
+  });
+
+export const listEntradas = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    exigir(await member(context.userId), "entrada_nfe");
+    const sql = await getSql();
+    const rows = await sql`
+      select n.id, n.chave, n.numero, n.serie, n.emissao::text as emissao, n.fornecedor_nome, n.fornecedor_cnpj,
+             n.valor_total, n.origem, n.status, n.motivo_estorno, n.created_at, n.itens,
+             (n.xml is not null) as tem_xml, coalesce(pr.name, '') as usuario
+      from notas_entrada n
+      left join profiles pr on pr.user_id::text = n.usuario_id
+      order by n.id desc
+      limit 300
+    `;
+    return rows.map((row) => ({
+      id: String(row.id),
+      chave: row.chave,
+      numero: row.numero,
+      serie: row.serie,
+      emissao: row.emissao ?? "",
+      fornecedor: row.fornecedor_nome,
+      fornecedorCnpj: row.fornecedor_cnpj,
+      valorTotal: num(row.valor_total),
+      origem: row.origem,
+      status: row.status,
+      motivoEstorno: row.motivo_estorno,
+      lancadaEm: new Date(row.created_at).toISOString(),
+      temXml: Boolean(row.tem_xml),
+      usuario: row.usuario,
+      itens: (Array.isArray(row.itens) ? row.itens : []).map((item) => ({
+        produto: String(item.produto ?? item.descricao ?? ""),
+        codigo: String(item.codigo ?? ""),
+        unidade: String(item.unidade ?? ""),
+        quantidade: num(item.quantidade),
+        custoUnitario: num(item.custoUnitario),
+        total: num(item.total),
+      })),
+    }));
+  });
+
+export const baixarXmlEntrada = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: so(input?.id).slice(0, 12) }))
+  .handler(async ({ context, data }) => {
+    exigir(await member(context.userId), "entrada_nfe");
+    const sql = await getSql();
+    const row = (await sql`select chave, numero, xml from notas_entrada where id = ${data.id}`)[0];
+    if (!row?.xml) throw new Error("Esta entrada não tem XML (lançamento manual).");
+    return { nome: `NFe-entrada-${row.chave || row.numero}.xml`, xml: row.xml };
+  });
+
+export const estornarEntrada = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const motivo = clip(input?.motivo, 240).toLocaleUpperCase("pt-BR");
+    if (motivo.length < 3) throw new Error("Informe o motivo do estorno.");
+    return { id: so(input?.id).slice(0, 12), motivo };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigir(who, "entrada_nfe");
+    return emTransacao(async (sql) => {
+      const nota = (await sql`select * from notas_entrada where id = ${data.id} for update`)[0];
+      if (!nota) throw new Error("Entrada não encontrada.");
+      if (nota.status !== "lancada") throw new Error("Esta entrada já foi estornada.");
+      const rotulo = nota.serie ? `${nota.numero}/${nota.serie}` : nota.numero;
+      const movs = await sql`
+        select produto_id, sum(quantidade) as quantidade from estoque_movimentos
+        where nota_entrada_id = ${data.id} and tipo = 'entrada_nfe'
+        group by produto_id
+      `;
+      for (const mov of movs) {
+        const p = (
+          await sql`select descricao, unidade, estoque_saldo from produtos where id = ${mov.produto_id} for update`
+        )[0];
+        if (!p) continue;
+        const qtd = num(mov.quantidade);
+        if (num(p.estoque_saldo) < qtd)
+          throw new Error(
+            `Não dá para estornar: parte de ${p.descricao} já saiu do estoque (em estoque: ${fmtQtd(num(p.estoque_saldo))} ${p.unidade}, a nota lançou ${fmtQtd(qtd)}).`,
+          );
+        const novo = await sql`
+          update produtos set estoque_saldo = estoque_saldo - ${qtd} where id = ${mov.produto_id}
+          returning estoque_saldo
+        `;
+        await sql`
+          insert into estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, motivo, nota_entrada,
+            nota_entrada_id, usuario_id)
+          values (${mov.produto_id}, 'estorno_nfe', ${-qtd}, ${novo[0].estoque_saldo},
+            ${`Estorno da NF-e ${rotulo}: ${data.motivo}`.slice(0, 240)}, ${rotulo}, ${data.id}, ${who.userId})
+        `;
+      }
+      await sql`
+        update notas_entrada set status = 'estornada', motivo_estorno = ${data.motivo}, estornada_em = now()
+        where id = ${data.id}
+      `;
+      return { ok: true };
+    });
   });

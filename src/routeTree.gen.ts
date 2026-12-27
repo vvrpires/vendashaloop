@@ -16,6 +16,7 @@ import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
 import { Route as AppEmpresaRouteImport } from './routes/_app/empresa'
+import { Route as AppEntradaNfeRouteImport } from './routes/_app/entrada-nfe'
 import { Route as AppEquipeRouteImport } from './routes/_app/equipe'
 import { Route as AppEstoqueRouteImport } from './routes/_app/estoque'
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
@@ -57,6 +58,11 @@ const AppContaRoute = AppContaRouteImport.update({
 const AppEmpresaRoute = AppEmpresaRouteImport.update({
   id: '/empresa',
   path: '/empresa',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppEntradaNfeRoute = AppEntradaNfeRouteImport.update({
+  id: '/entrada-nfe',
+  path: '/entrada-nfe',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppEquipeRoute = AppEquipeRouteImport.update({
@@ -107,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/empresa': typeof AppEmpresaRoute
+  '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
@@ -123,6 +130,7 @@ export interface FileRoutesByTo {
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/empresa': typeof AppEmpresaRoute
+  '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
   '/_app/empresa': typeof AppEmpresaRoute
+  '/_app/entrada-nfe': typeof AppEntradaNfeRoute
   '/_app/equipe': typeof AppEquipeRoute
   '/_app/estoque': typeof AppEstoqueRoute
   '/_app/orcamentos': typeof AppOrcamentosRoute
@@ -159,6 +168,7 @@ export interface FileRouteTypes {
     | '/configuracao'
     | '/conta'
     | '/empresa'
+    | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
     | '/orcamentos'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/configuracao'
     | '/conta'
     | '/empresa'
+    | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
     | '/orcamentos'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/_app/configuracao'
     | '/_app/conta'
     | '/_app/empresa'
+    | '/_app/entrada-nfe'
     | '/_app/equipe'
     | '/_app/estoque'
     | '/_app/orcamentos'
@@ -260,6 +272,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEmpresaRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/entrada-nfe': {
+      id: '/_app/entrada-nfe'
+      path: '/entrada-nfe'
+      fullPath: '/entrada-nfe'
+      preLoaderRoute: typeof AppEntradaNfeRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/equipe': {
       id: '/_app/equipe'
       path: '/equipe'
@@ -324,6 +343,7 @@ interface AppRouteRouteChildren {
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
   AppEmpresaRoute: typeof AppEmpresaRoute
+  AppEntradaNfeRoute: typeof AppEntradaNfeRoute
   AppEquipeRoute: typeof AppEquipeRoute
   AppEstoqueRoute: typeof AppEstoqueRoute
   AppOrcamentosRoute: typeof AppOrcamentosRoute
@@ -338,6 +358,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,
   AppEmpresaRoute: AppEmpresaRoute,
+  AppEntradaNfeRoute: AppEntradaNfeRoute,
   AppEquipeRoute: AppEquipeRoute,
   AppEstoqueRoute: AppEstoqueRoute,
   AppOrcamentosRoute: AppOrcamentosRoute,
