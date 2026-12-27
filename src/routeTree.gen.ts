@@ -18,6 +18,7 @@ import { Route as AppCertificadosRouteImport } from './routes/_app/certificados'
 import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
+import { Route as AppContasBancariasRouteImport } from './routes/_app/contas-bancarias'
 import { Route as AppCopiaUsuariosRouteImport } from './routes/_app/copia-usuarios'
 import { Route as AppEmailRouteImport } from './routes/_app/email'
 import { Route as AppEmissaoNfRouteImport } from './routes/_app/emissao-nf'
@@ -81,6 +82,11 @@ const AppConfiguracaoRoute = AppConfiguracaoRouteImport.update({
 const AppContaRoute = AppContaRouteImport.update({
   id: '/conta',
   path: '/conta',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppContasBancariasRoute = AppContasBancariasRouteImport.update({
+  id: '/contas-bancarias',
+  path: '/contas-bancarias',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppCopiaUsuariosRoute = AppCopiaUsuariosRouteImport.update({
@@ -193,6 +199,7 @@ export interface FileRoutesByFullPath {
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
+  '/contas-bancarias': typeof AppContasBancariasRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/email': typeof AppEmailRoute
   '/emissao-nf': typeof AppEmissaoNfRoute
@@ -223,6 +230,7 @@ export interface FileRoutesByTo {
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
+  '/contas-bancarias': typeof AppContasBancariasRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/email': typeof AppEmailRoute
   '/emissao-nf': typeof AppEmissaoNfRoute
@@ -255,6 +263,7 @@ export interface FileRoutesById {
   '/_app/clientes': typeof AppClientesRoute
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
+  '/_app/contas-bancarias': typeof AppContasBancariasRoute
   '/_app/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/_app/email': typeof AppEmailRoute
   '/_app/emissao-nf': typeof AppEmissaoNfRoute
@@ -287,6 +296,7 @@ export interface FileRouteTypes {
     | '/clientes'
     | '/configuracao'
     | '/conta'
+    | '/contas-bancarias'
     | '/copia-usuarios'
     | '/email'
     | '/emissao-nf'
@@ -317,6 +327,7 @@ export interface FileRouteTypes {
     | '/clientes'
     | '/configuracao'
     | '/conta'
+    | '/contas-bancarias'
     | '/copia-usuarios'
     | '/email'
     | '/emissao-nf'
@@ -348,6 +359,7 @@ export interface FileRouteTypes {
     | '/_app/clientes'
     | '/_app/configuracao'
     | '/_app/conta'
+    | '/_app/contas-bancarias'
     | '/_app/copia-usuarios'
     | '/_app/email'
     | '/_app/emissao-nf'
@@ -441,6 +453,13 @@ declare module '@tanstack/react-router' {
       path: '/conta'
       fullPath: '/conta'
       preLoaderRoute: typeof AppContaRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/contas-bancarias': {
+      id: '/_app/contas-bancarias'
+      path: '/contas-bancarias'
+      fullPath: '/contas-bancarias'
+      preLoaderRoute: typeof AppContasBancariasRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/copia-usuarios': {
@@ -593,6 +612,7 @@ interface AppRouteRouteChildren {
   AppClientesRoute: typeof AppClientesRoute
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
+  AppContasBancariasRoute: typeof AppContasBancariasRoute
   AppCopiaUsuariosRoute: typeof AppCopiaUsuariosRoute
   AppEmailRoute: typeof AppEmailRoute
   AppEmissaoNfRoute: typeof AppEmissaoNfRoute
@@ -620,6 +640,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppClientesRoute: AppClientesRoute,
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,
+  AppContasBancariasRoute: AppContasBancariasRoute,
   AppCopiaUsuariosRoute: AppCopiaUsuariosRoute,
   AppEmailRoute: AppEmailRoute,
   AppEmissaoNfRoute: AppEmissaoNfRoute,

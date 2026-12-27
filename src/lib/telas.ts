@@ -90,6 +90,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_contas_bancarias",
+    name: "Contas e Caixas",
+    menu: "Contas e Caixas",
+    route: "/contas-bancarias",
+    modulo: "financeiro",
+    perm: "contas_bancarias",
+    icone: "banco",
+    menuLateral: true,
+  },
+  {
     code: "tl_locais_estoque",
     name: "Locais de Estoque",
     menu: "Locais de Estoque",

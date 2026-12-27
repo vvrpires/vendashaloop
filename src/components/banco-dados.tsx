@@ -26,6 +26,12 @@ const NOMES = {
   cd_notas_fiscais: "Notas fiscais",
   cd_estoque_movimentos: "Movimentos de estoque",
   cd_certificados: "Certificados digitais",
+  cd_fornecedores: "Fornecedores",
+  cd_categorias_financeiras: "Categorias financeiras",
+  cd_contas_bancarias: "Contas e caixas",
+  cd_formas_pagamento: "Formas de pagamento",
+  cd_transferencias_bancarias: "Transferências entre contas",
+  cd_movimentos_financeiros: "Movimentos financeiros",
   user: "Usuários",
 };
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");

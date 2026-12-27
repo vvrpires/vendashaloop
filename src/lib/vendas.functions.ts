@@ -2528,6 +2528,12 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
             returning id
           `
         )[0];
+        // rev.67: fornecedor entra (ou é atualizado) no cadastro de fornecedores
+        if (cab.fornecedorCnpj)
+          await sql`
+            insert into cd_fornecedores (documento, nome) values (${cab.fornecedorCnpj}, ${cab.fornecedorNome || cab.fornecedorCnpj})
+            on conflict (documento) do update set nome = excluded.nome
+          `;
         let novos = 0;
         for (const item of data.itens) {
           const custo = item.total / item.quantidade;
