@@ -56,6 +56,21 @@ export const MATRIZ: LinhaPermissao[] = [
     extras: [{ id: "orcamentos_nota", nome: "Emitir, compartilhar, imprimir e cancelar notas" }],
   },
   {
+    tela: "tl_contas_receber",
+    nome: "Contas a Receber",
+    modulo: "Financeiro",
+    acoes: {
+      ver: "contas_receber",
+      criar: "contas_receber_criar",
+      editar: "contas_receber_editar",
+      excluir: "contas_receber_excluir",
+    },
+    extras: [
+      { id: "contas_receber_baixar", nome: "Dar baixa (receber)" },
+      { id: "contas_receber_estornar", nome: "Estornar recebimento" },
+    ],
+  },
+  {
     tela: "tl_contas_bancarias",
     nome: "Contas e Caixas",
     modulo: "Financeiro",

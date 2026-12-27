@@ -32,6 +32,8 @@ const NOMES = {
   cd_formas_pagamento: "Formas de pagamento",
   cd_transferencias_bancarias: "Transferências entre contas",
   cd_movimentos_financeiros: "Movimentos financeiros",
+  cd_contas_receber: "Contas a receber",
+  cd_baixas_financeiras: "Baixas financeiras",
   user: "Usuários",
 };
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");

@@ -1,3 +1,4 @@
+import { listFormasPagamento } from "@/lib/financeiro.functions";
 import { createFileRoute } from "@tanstack/react-router";
 import { comCarregando } from "@/lib/carregando";
 import { CampoMoeda } from "@/components/campo-moeda";
@@ -56,6 +57,8 @@ function blank() {
     pagamento: "",
     pagStatus: "aberto",
     valorPago: 0,
+    parcelas: 1,
+    primeiroVencimento: "",
     observacoes: "",
   };
 }
@@ -115,7 +118,12 @@ export function OrcamentosPage() {
   });
   // rev.64: locais de estoque do usuário (com mais de um, escolhe de onde sai a venda)
   const [locais, setLocais] = useState([]);
+  // rev.68: formas de pagamento vêm de Financeiro › Contas e Caixas
+  const [formas, setFormas] = useState([]);
   async function reload() {
+    listFormasPagamento()
+      .then((f) => setFormas(f.filter((x) => x.ativo)))
+      .catch(() => setFormas([]));
     const [list, people, catalog, company, meus] = await Promise.all([
       listOrcamentos(),
       listClientes(),
@@ -146,6 +154,10 @@ export function OrcamentosPage() {
     if (!q) return true;
     return row.numero.toLowerCase().includes(q) || row.clienteNome.toLowerCase().includes(q);
   });
+  // rev.68: venda já gravada tem o pagamento controlado pelo Contas a Receber
+  const salvo = draft ? rows.find((r) => r.id === draft.id) : null;
+  const vendaSalva = salvo?.status === "venda" && draft?.status === "venda";
+  const vendaComTitulos = vendaSalva && Number(salvo?.valorPago) > 0;
   const totals = useMemo(() => {
     if (!draft)
       return {
@@ -208,14 +220,20 @@ export function OrcamentosPage() {
   // rev.55: cancelar a venda devolve o estoque (o servidor estorna os produtos)
   async function cancelarVenda() {
     if (!draft || draft.status !== "venda") return;
-    if (!confirm("Cancelar esta venda? Os produtos voltam para o estoque.")) return;
+    if (!confirm("Cancelar esta venda? Os produtos voltam para o estoque e os títulos em aberto são cancelados."))
+      return;
     setError("");
-    const next = { ...draft, status: "cancelado" };
-    const saved = await saveOrcamento({ data: next });
-    setNumero(saved.numero);
-    setDraft({ ...next, id: saved.id });
-    setAviso("Venda cancelada. Os produtos voltaram para o estoque.");
-    await reload();
+    try {
+      const next = { ...draft, status: "cancelado" };
+      const saved = await saveOrcamento({ data: next });
+      setNumero(saved.numero);
+      setDraft({ ...next, id: saved.id });
+      setAviso("Venda cancelada. Os produtos voltaram para o estoque e os títulos em aberto foram cancelados.");
+      await reload();
+    } catch (err) {
+      // rev.68: antes o erro (ex.: nota ativa, recebimento lançado) sumia sem aviso
+      setError(err instanceof Error ? err.message : "Não foi possível cancelar a venda.");
+    }
   }
   async function printOs() {
     if (!draft) return;
@@ -718,7 +736,9 @@ export function OrcamentosPage() {
               </Field>
               <Field label="Forma">
                 <SelectInput
+                  aria-label="Forma de pagamento"
                   value={draft.pagamento}
+                  disabled={vendaComTitulos}
                   onChange={(e) =>
                     setDraft({
                       ...draft,
@@ -727,39 +747,81 @@ export function OrcamentosPage() {
                   }
                 >
                   <option value="">Selecione…</option>
-                  <option>PIX</option>
-                  <option>Boleto</option>
-                  <option>Cartão de Crédito</option>
-                  <option>Dinheiro</option>
-                  <option>Transferência</option>
+                  {draft.pagamento && !formas.some((f) => f.nome === draft.pagamento) ? (
+                    <option>{draft.pagamento}</option>
+                  ) : null}
+                  {formas.map((f) => (
+                    <option key={f.id}>{f.nome}</option>
+                  ))}
                 </SelectInput>
               </Field>
-              <Field label="Pagamento">
+              <Field label="Parcelas">
                 <SelectInput
-                  value={draft.pagStatus}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      pagStatus: e.target.value,
-                    })
-                  }
+                  aria-label="Parcelas"
+                  value={draft.parcelas ?? 1}
+                  disabled={vendaComTitulos}
+                  onChange={(e) => setDraft({ ...draft, parcelas: Number(e.target.value) })}
                 >
-                  <option value="aberto">Em aberto</option>
-                  <option value="parcial">Parcial</option>
-                  <option value="pago">Pago</option>
+                  {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n === 1 ? "À vista" : `${n}x`}
+                    </option>
+                  ))}
                 </SelectInput>
               </Field>
-              <Field label="Valor pago">
-                <CampoMoeda
-                  value={draft.valorPago}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      valorPago: Number(e.target.value),
-                    })
-                  }
+              <Field label={(draft.parcelas ?? 1) > 1 ? "1º vencimento" : "Vencimento"}>
+                <TextInput
+                  type="date"
+                  aria-label="Primeiro vencimento"
+                  value={draft.primeiroVencimento ?? ""}
+                  disabled={vendaComTitulos}
+                  onChange={(e) => setDraft({ ...draft, primeiroVencimento: e.target.value })}
                 />
               </Field>
+              {vendaSalva ? (
+                <div className="sm:col-span-2 rounded border border-line p-3 text-sm">
+                  <span className="font-semibold">Pagamento: </span>
+                  <Badge value={draft.pagStatus} /> · recebido {brl(draft.valorPago)} de {brl(totals.total)}
+                  <span className="block text-xs text-muted">
+                    Atualizado pelas baixas em Financeiro › Contas a Receber.
+                    {vendaComTitulos
+                      ? " Para mudar forma, parcelas ou vencimento, estorne os recebimentos lá."
+                      : ""}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <Field label="Pagamento na confirmação">
+                    <SelectInput
+                      aria-label="Pagamento"
+                      value={draft.pagStatus}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          pagStatus: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="aberto">Em aberto</option>
+                      <option value="parcial">Parcial</option>
+                      <option value="pago">Pago</option>
+                    </SelectInput>
+                  </Field>
+                  {draft.pagStatus === "parcial" ? (
+                    <Field label="Valor pago">
+                      <CampoMoeda
+                        value={draft.valorPago}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            valorPago: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </Field>
+                  ) : null}
+                </>
+              )}
               <div className="sm:col-span-2 lg:col-span-3">
                 <Field label="Observações">
                   <TextArea

@@ -90,6 +90,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_contas_receber",
+    name: "Contas a Receber",
+    menu: "Contas a Receber",
+    route: "/contas-receber",
+    modulo: "financeiro",
+    perm: "contas_receber",
+    icone: "receber",
+    menuLateral: true,
+  },
+  {
     code: "tl_contas_bancarias",
     name: "Contas e Caixas",
     menu: "Contas e Caixas",

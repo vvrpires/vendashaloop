@@ -368,3 +368,299 @@ export const saveCategoria = createServerFn({ method: "POST" })
     }
     return { ok: true };
   });
+
+// ---------------------------------------------------------------------------
+// rev.68: Contas a Receber (tl_contas_receber)
+// ---------------------------------------------------------------------------
+const hoje = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+
+export const listReceber = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    return {
+      situacao: ["abertos", "atrasados", "pagos", "cancelados", "todos"].includes(row.situacao)
+        ? row.situacao
+        : "abertos",
+      busca: clip(row.busca, 80).toLowerCase(),
+      de: dataValida(row.de) ? String(row.de) : "",
+      ate: dataValida(row.ate) ? String(row.ate) : "",
+      categoriaId: Number(row.categoriaId) || 0,
+      formaId: Number(row.formaId) || 0,
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber");
+    const { tem } = await import("@/lib/acesso.server");
+    const sql = await getSql();
+    const dia = hoje();
+    const busca = `%${data.busca}%`;
+    const rows = await sql`
+      select r.*, r.vencimento::text as venc, r.emissao::text as emi, coalesce(c.nome, '') as categoria,
+             coalesce(f.nome, '') as forma, coalesce(o.numero, '') as venda
+      from cd_contas_receber r
+      left join cd_categorias_financeiras c on c.id = r.categoria_id
+      left join cd_formas_pagamento f on f.id = r.forma_pagamento_id
+      left join cd_orcamentos o on o.id = r.orcamento_id
+      where (${data.situacao} = 'todos'
+             or (${data.situacao} = 'abertos' and r.status in ('aberto', 'parcial'))
+             or (${data.situacao} = 'atrasados' and r.status in ('aberto', 'parcial') and r.vencimento < ${dia}::date)
+             or (${data.situacao} = 'pagos' and r.status = 'pago')
+             or (${data.situacao} = 'cancelados' and r.status = 'cancelado'))
+        and (${data.busca} = '' or lower(r.cliente_nome || ' ' || r.cliente_doc || ' ' || r.descricao) like ${busca})
+        and (${data.de} = '' or r.vencimento >= ${data.de || "1900-01-01"}::date)
+        and (${data.ate} = '' or r.vencimento <= ${data.ate || "2999-12-31"}::date)
+        and (${data.categoriaId} = 0 or r.categoria_id = ${data.categoriaId})
+        and (${data.formaId} = 0 or r.forma_pagamento_id = ${data.formaId})
+      order by case when r.status in ('aberto', 'parcial') then 0 else 1 end, r.vencimento, r.id
+      limit 500
+    `;
+    const resumo = (
+      await sql`
+      select coalesce(sum(valor - valor_recebido) filter (where status in ('aberto', 'parcial')), 0) as a_receber,
+             coalesce(sum(valor - valor_recebido) filter (where status in ('aberto', 'parcial') and vencimento < ${dia}::date), 0) as atraso,
+             count(*) filter (where status in ('aberto', 'parcial') and vencimento < ${dia}::date)::int as qtd_atraso
+      from cd_contas_receber`
+    )[0];
+    const mes = dia.slice(0, 7) + "-01";
+    const recebido = (
+      await sql`select coalesce(sum(valor), 0) as v from cd_baixas_financeiras
+                where receber_id is not null and estornada_em is null and data >= ${mes}::date`
+    )[0];
+    return {
+      hoje: dia,
+      pode: {
+        criar: tem(who, "contas_receber_criar"),
+        editar: tem(who, "contas_receber_editar"),
+        excluir: tem(who, "contas_receber_excluir"),
+        baixar: tem(who, "contas_receber_baixar"),
+        estornar: tem(who, "contas_receber_estornar"),
+      },
+      resumo: {
+        aReceber: Number(resumo.a_receber),
+        emAtraso: Number(resumo.atraso),
+        qtdAtraso: Number(resumo.qtd_atraso),
+        recebidoMes: Number(recebido.v),
+      },
+      titulos: rows.map((r) => ({
+        id: Number(r.id),
+        orcamentoId: r.orcamento_id ? Number(r.orcamento_id) : null,
+        venda: String(r.venda ?? ""),
+        clienteId: r.cliente_id ? Number(r.cliente_id) : null,
+        cliente: String(r.cliente_nome ?? ""),
+        doc: String(r.cliente_doc ?? ""),
+        descricao: String(r.descricao ?? ""),
+        categoriaId: r.categoria_id ? Number(r.categoria_id) : null,
+        categoria: String(r.categoria ?? ""),
+        formaId: r.forma_pagamento_id ? Number(r.forma_pagamento_id) : null,
+        forma: String(r.forma ?? ""),
+        parcela: Number(r.parcela),
+        totalParcelas: Number(r.total_parcelas),
+        emissao: String(r.emi),
+        vencimento: String(r.venc),
+        valor: Number(r.valor),
+        recebido: Number(r.valor_recebido),
+        saldo: Math.round((Number(r.valor) - Number(r.valor_recebido)) * 100) / 100,
+        status: String(r.status),
+        atrasado: ["aberto", "parcial"].includes(r.status) && String(r.venc) < dia,
+        origem: String(r.origem),
+        motivo: String(r.motivo_cancelamento ?? ""),
+      })),
+    };
+  });
+
+// opções dos formulários (clientes, categorias de receita, formas, contas ativas)
+export const opcoesReceber = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await acesso(context.userId, "contas_receber");
+    const sql = await getSql();
+    const [clientes, categorias, formas, contas] = await Promise.all([
+      sql`select id, nome, documento from cd_clientes order by nome limit 2000`,
+      sql`select id, nome from cd_categorias_financeiras where tipo = 'receita' and ativo order by nome`,
+      sql`select id, nome, conta_id from cd_formas_pagamento where ativo order by ordem, nome`,
+      sql`select id, nome, padrao from cd_contas_bancarias where ativo order by padrao desc, nome`,
+    ]);
+    return {
+      clientes: clientes.map((c) => ({
+        id: Number(c.id),
+        nome: String(c.nome),
+        doc: String(c.documento ?? ""),
+      })),
+      categorias: categorias.map((c) => ({ id: Number(c.id), nome: String(c.nome) })),
+      formas: formas.map((f) => ({
+        id: Number(f.id),
+        nome: String(f.nome),
+        contaId: f.conta_id ? Number(f.conta_id) : null,
+      })),
+      contas: contas.map((c) => ({ id: Number(c.id), nome: String(c.nome), padrao: Boolean(c.padrao) })),
+    };
+  });
+
+export const saveReceber = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    if (!dataValida(row.vencimento)) throw new Error("Informe o vencimento.");
+    const descricao = caixaAlta(clip(row.descricao, 140));
+    if (!descricao) throw new Error("Informe a descrição.");
+    return {
+      id: Number(row.id) || 0,
+      clienteId: Number(row.clienteId) || 0,
+      descricao,
+      categoriaId: Number(row.categoriaId) || 0,
+      formaId: Number(row.formaId) || 0,
+      vencimento: String(row.vencimento),
+      valor: lerValor(row.valor),
+      parcelas: Math.min(24, Math.max(1, Math.trunc(Number(row.parcelas)) || 1)),
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, data.id ? "contas_receber_editar" : "contas_receber_criar");
+    const { dividir, somarMeses } = await import("@/lib/titulos.server");
+    return emTransacao(async (sql) => {
+      if (data.categoriaId) {
+        const c = (await sql`select tipo from cd_categorias_financeiras where id = ${data.categoriaId}`)[0];
+        if (c?.tipo !== "receita") throw new Error("Escolha uma categoria de receita.");
+      }
+      if (data.formaId && !(await sql`select 1 from cd_formas_pagamento where id = ${data.formaId}`)[0])
+        throw new Error("Forma de pagamento não encontrada.");
+      const cliente = data.clienteId
+        ? (await sql`select id, nome, documento from cd_clientes where id = ${data.clienteId}`)[0]
+        : null;
+      if (data.clienteId && !cliente) throw new Error("Cliente não encontrado.");
+      if (data.id) {
+        const t = (await sql`select * from cd_contas_receber where id = ${data.id} for update`)[0];
+        if (!t) throw new Error("Título não encontrado.");
+        if (!["aberto", "parcial"].includes(t.status))
+          throw new Error("Só títulos em aberto podem ser editados.");
+        // título de venda: valor e cliente vêm da venda
+        const valor = t.origem === "manual" && Number(t.valor_recebido) === 0 ? data.valor : Number(t.valor);
+        if (valor < Number(t.valor_recebido))
+          throw new Error("O valor não pode ser menor que o já recebido.");
+        await sql`
+          update cd_contas_receber set descricao = ${t.origem === "manual" ? data.descricao : t.descricao},
+            categoria_id = ${data.categoriaId || null}, forma_pagamento_id = ${data.formaId || null},
+            vencimento = ${data.vencimento}, valor = ${valor},
+            cliente_id = ${t.origem === "manual" ? (cliente?.id ?? null) : t.cliente_id},
+            cliente_nome = ${t.origem === "manual" ? (cliente?.nome ?? "") : t.cliente_nome},
+            cliente_doc = ${t.origem === "manual" ? (cliente?.documento ?? "") : t.cliente_doc}
+          where id = ${data.id}
+        `;
+        return { ok: true, ids: [data.id] };
+      }
+      const valores = dividir(data.valor, data.parcelas);
+      const ids = [];
+      for (let i = 0; i < data.parcelas; i += 1) {
+        const r = await sql`
+          insert into cd_contas_receber (cliente_id, cliente_nome, cliente_doc, descricao, categoria_id, forma_pagamento_id,
+            parcela, total_parcelas, vencimento, valor, origem, usuario_id)
+          values (${cliente?.id ?? null}, ${cliente?.nome ?? ""}, ${cliente?.documento ?? ""}, ${data.descricao},
+                  ${data.categoriaId || null}, ${data.formaId || null}, ${i + 1}, ${data.parcelas},
+                  ${somarMeses(data.vencimento, i)}, ${valores[i]}, 'manual', ${who.userId})
+          returning id
+        `;
+        ids.push(Number(r[0].id));
+      }
+      return { ok: true, ids };
+    });
+  });
+
+export const cancelarReceber = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const motivo = caixaAlta(clip(input?.motivo, 200));
+    if (motivo.length < 3) throw new Error("Informe o motivo do cancelamento.");
+    return { id: Number(input?.id) || 0, motivo };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber_excluir");
+    return emTransacao(async (sql) => {
+      const t = (
+        await sql`select status, origem, valor_recebido from cd_contas_receber where id = ${data.id} for update`
+      )[0];
+      if (!t) throw new Error("Título não encontrado.");
+      if (t.status === "cancelado") throw new Error("Este título já está cancelado.");
+      if (t.origem === "venda")
+        throw new Error("Título de venda é cancelado junto com a venda (no orçamento).");
+      if (Number(t.valor_recebido) > 0)
+        throw new Error("Estorne os recebimentos antes de cancelar o título.");
+      await sql`update cd_contas_receber set status = 'cancelado', cancelado_em = now(), cancelado_por = ${who.userId},
+                  motivo_cancelamento = ${data.motivo} where id = ${data.id}`;
+      return { ok: true };
+    });
+  });
+
+function lerBaixa(input) {
+  const row = input ?? {};
+  if (!dataValida(row.data)) throw new Error("Data da baixa inválida.");
+  return {
+    id: Number(row.id) || 0,
+    data: String(row.data),
+    valor: lerValor(row.valor),
+    juros: lerValor(row.juros ?? 0, { positivo: false, campo: "Juros" }),
+    desconto: lerValor(row.desconto ?? 0, { positivo: false, campo: "Desconto" }),
+    contaId: Number(row.contaId) || 0,
+    formaId: Number(row.formaId) || 0,
+  };
+}
+
+export const baixarReceber = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(lerBaixa)
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber_baixar");
+    if (data.juros < 0 || data.desconto < 0) throw new Error("Juros e desconto não podem ser negativos.");
+    const { baixarTitulo } = await import("@/lib/titulos.server");
+    return emTransacao((sql) =>
+      baixarTitulo(sql, "receber", {
+        ...data,
+        formaId: data.formaId || null,
+        usuarioId: who.userId,
+        origem: "manual",
+      }),
+    );
+  });
+
+export const listBaixas = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ receberId: Number(input?.receberId) || 0, pagarId: Number(input?.pagarId) || 0 }))
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, data.pagarId ? "contas_pagar" : "contas_receber");
+    const sql = await getSql();
+    const rows = await sql`
+      select b.*, b.data::text as dia, c.nome as conta, coalesce(f.nome, '') as forma, coalesce(u.name, '') as usuario
+      from cd_baixas_financeiras b
+      join cd_contas_bancarias c on c.id = b.conta_id
+      left join cd_formas_pagamento f on f.id = b.forma_pagamento_id
+      left join cd_usuarios u on u.user_id::text = b.usuario_id
+      where (${data.receberId} > 0 and b.receber_id = ${data.receberId}) or (${data.pagarId} > 0 and b.pagar_id = ${data.pagarId})
+      order by b.data, b.id
+    `;
+    return rows.map((b) => ({
+      id: Number(b.id),
+      data: String(b.dia),
+      valor: Number(b.valor),
+      juros: Number(b.juros),
+      desconto: Number(b.desconto),
+      abatido: Number(b.abatido),
+      conta: String(b.conta),
+      forma: String(b.forma),
+      usuario: String(b.usuario),
+      origem: String(b.origem),
+      estornada: Boolean(b.estornada_em),
+    }));
+  });
+
+export const estornarBaixaReceber = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: Number(input?.id) || 0 }))
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber_estornar");
+    const { estornarBaixa } = await import("@/lib/titulos.server");
+    return emTransacao(async (sql) => {
+      const b = (await sql`select receber_id from cd_baixas_financeiras where id = ${data.id}`)[0];
+      if (!b?.receber_id) throw new Error("Baixa não encontrada.");
+      return estornarBaixa(sql, data.id, who.userId);
+    });
+  });

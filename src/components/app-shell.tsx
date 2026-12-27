@@ -27,6 +27,12 @@ function Icone({ nome }) {
           <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
         </>
       ) : null}
+      {nome === "receber" ? (
+        <>
+          <rect x="3" y="6" width="18" height="12" rx="2" {...comum} />
+          <path d="M12 9v6M9.5 12.5 12 15l2.5-2.5" {...comum} />
+        </>
+      ) : null}
       {nome === "nota" ? (
         <>
           <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" {...comum} />

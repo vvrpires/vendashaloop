@@ -33,9 +33,9 @@ function asStatus(value) {
 function asPag(value) {
   return PAGS.includes(value) ? value : "aberto";
 }
+// rev.68: formas de pagamento vêm de cd_formas_pagamento (Contas e Caixas)
 function asPay(value) {
-  const v = clip(value, 40);
-  return PAYS.includes(v) ? v : "";
+  return clip(value, 40);
 }
 function parseItens(value) {
   let raw = value;
@@ -99,6 +99,8 @@ function mapOrc(row) {
     pagamento: String(row.pagamento ?? ""),
     pagStatus: asPag(row.pag_status),
     valorPago: num(row.valor_pago),
+    parcelas: num(row.parcelas) || 1,
+    primeiroVencimento: row.primeiro_vencimento ? String(row.primeiro_vencimento).slice(0, 10) : "",
     observacoes: String(row.observacoes ?? ""),
     subtotal: num(row.subtotal),
     total: num(row.total),
@@ -795,6 +797,10 @@ function readOrcInput(input, requireId) {
     pagamento: asPay(row.pagamento),
     pagStatus: asPag(row.pagStatus),
     valorPago: Math.max(0, num(row.valorPago)),
+    parcelas: Math.min(24, Math.max(1, Math.trunc(num(row.parcelas)) || 1)),
+    primeiroVencimento: /^\d{4}-\d{2}-\d{2}$/.test(String(row.primeiroVencimento ?? ""))
+      ? String(row.primeiroVencimento)
+      : "",
     observacoes: caixaAlta(clip(row.observacoes, 2e3)),
     numero: clip(row.numero, 32),
   };
@@ -971,6 +977,8 @@ export const saveOrcamento = createServerFn({ method: "POST" })
           pagamento = ${data.pagamento},
           pag_status = ${data.pagStatus},
           valor_pago = ${data.valorPago},
+          parcelas = ${data.parcelas},
+          primeiro_vencimento = ${data.primeiroVencimento || null},
           observacoes = ${data.observacoes},
           subtotal = ${totals.subtotal},
           total = ${totals.total},
@@ -985,6 +993,14 @@ export const saveOrcamento = createServerFn({ method: "POST" })
           data.status === "venda",
           context.userId,
           estoqueId,
+        );
+        // rev.68: títulos do Contas a Receber acompanham a venda
+        const { sincronizarTitulosVenda } = await import("@/lib/titulos.server");
+        await sincronizarTitulosVenda(
+          sql,
+          { ...data, numero: current[0].numero, total: totals.total },
+          data.status === "venda",
+          context.userId,
         );
       });
       return {
@@ -1003,12 +1019,13 @@ export const saveOrcamento = createServerFn({ method: "POST" })
         seq, numero, data, validade, status,
         cliente_nome, cliente_doc, cliente_telefone, cliente_email, cliente_endereco,
         itens, desconto, desconto_pct, imposto, pagamento, pag_status, valor_pago,
-        observacoes, subtotal, total, created_by, estoque_id
+        observacoes, subtotal, total, created_by, estoque_id, parcelas, primeiro_vencimento
       ) values (
         ${seq}, ${numero}, ${data.data}, ${data.validade}, ${data.status},
         ${data.clienteNome}, ${data.clienteDoc}, ${data.clienteTelefone}, ${data.clienteEmail}, ${data.clienteEndereco},
         ${itens}, ${data.desconto}, ${data.descontoPct}, ${data.imposto}, ${data.pagamento}, ${data.pagStatus}, ${data.valorPago},
-        ${data.observacoes}, ${totals.subtotal}, ${totals.total}, ${context.userId}, ${estoqueId || null}
+        ${data.observacoes}, ${totals.subtotal}, ${totals.total}, ${context.userId}, ${estoqueId || null},
+        ${data.parcelas}, ${data.primeiroVencimento || null}
       )
       returning id
     `;
@@ -1020,6 +1037,13 @@ export const saveOrcamento = createServerFn({ method: "POST" })
         data.status === "venda",
         context.userId,
         estoqueId,
+      );
+      const { sincronizarTitulosVenda } = await import("@/lib/titulos.server");
+      await sincronizarTitulosVenda(
+        sql,
+        { ...data, id: criado[0].id, numero, total: totals.total },
+        data.status === "venda",
+        context.userId,
       );
       return criado;
     });
@@ -1079,6 +1103,9 @@ export const deleteOrcamento = createServerFn({ method: "POST" })
     const atual = await sql`select numero from cd_orcamentos where id = ${id}`;
     await emTransacao(async (sql) => {
       await sincronizarEstoqueVenda(sql, id, atual[0]?.numero ?? "", [], false, context.userId);
+      // rev.68: cancela os títulos em aberto (com recebimento lançado, recusa)
+      const { sincronizarTitulosVenda } = await import("@/lib/titulos.server");
+      await sincronizarTitulosVenda(sql, { id }, false, context.userId);
       await sql`delete from cd_orcamentos where id = ${id}`;
     });
     return { ok: true };
