@@ -1,4 +1,4 @@
-# Haloop Vendas: instalação do zero e atualização (rev.59)
+# Haloop Vendas: instalação do zero e atualização (rev.60)
 
 Passo a passo para colocar o sistema num servidor novo, por exemplo para um cliente novo.
 Cada cliente tem o próprio servidor (ou pasta) e o próprio banco: na nuvem (Supabase) ou local (PostgreSQL no próprio servidor).
@@ -54,11 +54,22 @@ levar os dados para o Supabase depois).
 Sem perguntas: `BANCO=local IP=192.168.0.10 bash instalar.sh` ou
 `BANCO=nuvem DOMINIO=vendas.cliente.com.br DATABASE_URL='postgresql://...' bash instalar.sh`.
 
-### Passar de Local para o Supabase depois
-Em **Configuração › Banco de Dados › Alterar para Supabase**: cole o endereço do Supabase, clique em
-**Testar conexão** e depois em **Copiar dados e alterar o banco**. O sistema prepara as tabelas no Supabase,
-copia todos os dados, grava o novo endereço no `.env` e reinicia. O acesso continua pelo IP; para usar
-domínio com HTTPS, rode `bash instalar.sh` de novo (ele mantém o banco e pergunta o domínio).
+### Trocar entre Local e Nuvem depois
+Em **Configuração › Banco de Dados** o topo mostra o modo em uso (**Local** ou **Nuvem / Supabase**) e se o banco
+está conectado. No card **Alternar modo de operação**:
+
+- **Local → Nuvem:** clique em **Nuvem (Supabase)**, cole a string de conexão do Supabase (Connect › Session pooler,
+  porta 5432, com a senha) e clique em **Testar conexão**.
+- **Nuvem → Local:** antes, no servidor, rode uma vez `bash /opt/haloop-vendas/banco-local.sh` (instala o
+  PostgreSQL e cria o banco local; a senha fica só em `/opt/haloop-vendas/.banco-local`). Depois clique em
+  **Local**, em **Verificar de novo** e em **Testar conexão**. Também dá para informar a conexão à mão.
+
+O botão **Salvar e trocar** só libera depois do teste. Antes de trocar, o sistema pergunta se você quer gerar um
+**Backup Portável** (baixa no seu computador) e se deve copiar os dados para o banco novo. Em seguida grava o `.env`,
+reinicia sozinho e pede para entrar de novo.
+
+A troca de banco não muda o endereço de acesso. Para passar a usar domínio com HTTPS (ou só o IP interno), rode
+`cd /opt/haloop-vendas && bash instalar.sh` (ou `ACESSO=ip bash instalar.sh`): ele mantém o banco.
 
 ### Backup e restauração
 Em **Configuração › Banco de Dados** (só o administrador do sistema):

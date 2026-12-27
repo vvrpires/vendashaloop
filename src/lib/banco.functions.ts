@@ -10,6 +10,56 @@ const migrations = import.meta.glob("/migrations/*.sql", {
   eager: true,
 }) as Record<string, string>;
 const ENV_FILE = "/opt/haloop-vendas/.env";
+// rev.60: endereço do banco local preparado pelo banco-local.sh (a senha não passa pelo navegador)
+const BANCO_LOCAL = "/opt/haloop-vendas/.banco-local";
+async function urlLocalPreparada() {
+  const texto = await readFile(BANCO_LOCAL, "utf8").catch(() => "");
+  const linha = texto.split("\n").find((l) => l.startsWith("DATABASE_URL_LOCAL="));
+  return linha
+    ? linha
+        .slice("DATABASE_URL_LOCAL=".length)
+        .trim()
+        .replace(/^'(.*)'$/, "$1")
+    : "";
+}
+// destino da troca: { tipo: "nuvem", url } | { tipo: "local" } (preparado) | { tipo: "local", manual: {...} }
+function lerAlvo(input) {
+  const tipo = input?.tipo === "local" ? "local" : "nuvem";
+  if (tipo === "nuvem") return { tipo, url: enderecoValido(String(input?.url ?? "")), manual: null };
+  const m = input?.manual;
+  if (!m) return { tipo, url: "", manual: null };
+  const host = String(m.host ?? "").trim() || "127.0.0.1";
+  const porta = Math.trunc(Number(m.porta) || 5432);
+  const banco = String(m.banco ?? "").trim();
+  const usuario = String(m.usuario ?? "").trim();
+  const senha = String(m.senha ?? "");
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new Error("Servidor do banco inválido.");
+  if (porta < 1 || porta > 65535) throw new Error("Porta inválida.");
+  if (!/^[A-Za-z0-9_]+$/.test(banco) || !/^[A-Za-z0-9_]+$/.test(usuario))
+    throw new Error("Informe o nome do banco e o usuário (letras, números e _).");
+  if (!senha) throw new Error("Informe a senha do banco local.");
+  const url = `postgresql://${encodeURIComponent(usuario)}:${encodeURIComponent(senha)}@${host}:${porta}/${banco}`;
+  return { tipo, url, manual: true };
+}
+async function resolverUrl(alvo) {
+  if (alvo.url) return alvo.url;
+  const url = await urlLocalPreparada();
+  if (!url)
+    throw new Error(
+      "O banco local ainda não foi preparado. No servidor, rode: bash /opt/haloop-vendas/banco-local.sh",
+    );
+  return url;
+}
+async function latencia(url) {
+  const inicio = Date.now();
+  const c = await abrirCliente(url);
+  try {
+    await c.q("select 1");
+    return Date.now() - inicio;
+  } finally {
+    await c.fim();
+  }
+}
 function destinoDe(url) {
   try {
     const parsed = new URL(url);
@@ -222,6 +272,21 @@ export const getBanco = createServerFn({ method: "GET" })
         orcamentos: info?.orcamentos ?? 0,
         notas: info?.notas ?? 0,
       },
+      conectado: true,
+      latenciaMs: await latencia(url).catch(() => 0),
+      bancoLocal: await (async () => {
+        const local = await urlLocalPreparada();
+        return {
+          preparado: Boolean(local),
+          destino: destinoDe(local),
+          emUso: Boolean(local) && local === url,
+        };
+      })(),
+      acesso: String(process.env.BETTER_AUTH_URL ?? ""),
+      ipsInternos: Object.values((await import("node:os")).networkInterfaces())
+        .flat()
+        .filter((i) => i && i.family === "IPv4" && !i.internal)
+        .map((i) => i.address),
       ultimoBackup: await ultimo("backup"),
       ultimaRestauracao: await ultimo("restauracao"),
       pastaBackups: `${process.cwd()}/backups`,
@@ -304,14 +369,24 @@ export const restaurarBackupBanco = createServerFn({ method: "POST" })
 
 export const testarBanco = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input) => ({ url: enderecoValido(String(input?.url ?? "")) }))
+  .validator(lerAlvo)
   .handler(async ({ context, data }) => {
     await exigirAdmin(context.userId);
     const { modoDoBanco } = await import("@/lib/backup.server");
-    const c = await abrirCliente(data.url);
+    const url = await resolverUrl(data);
+    const inicio = Date.now();
+    const c = await abrirCliente(url);
     try {
       const versao = String((await c.q("select split_part(version(), ' ', 2) as v"))[0]?.v ?? "");
-      return { ok: true, versao, modo: modoDoBanco(data.url), registros: await registrosDoSistema(c.q) };
+      return {
+        ok: true,
+        versao,
+        latenciaMs: Date.now() - inicio,
+        modo: modoDoBanco(url),
+        destino: destinoDe(url),
+        emUso: url === (process.env.DATABASE_URL?.trim() ?? ""),
+        registros: await registrosDoSistema(c.q),
+      };
     } finally {
       await c.fim();
     }
@@ -330,13 +405,14 @@ export const saveBanco = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     return {
-      url: enderecoValido(typeof input === "object" && input && "url" in input ? String(input.url) : ""),
+      alvo: lerAlvo(input),
       copiarDados: Boolean(input?.copiarDados),
       substituir: Boolean(input?.substituir),
     };
   })
-  .handler(async ({ context, data }) => {
+  .handler(async ({ context, data: pedido }) => {
     await exigirAdmin(context.userId);
+    const data = { ...pedido, url: await resolverUrl(pedido.alvo) };
     await access(ENV_FILE).catch(() => {
       throw new Error(
         "Abra o sistema no servidor da empresa para gravar o banco. Nesta prévia o arquivo de configuração não existe.",

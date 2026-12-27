@@ -114,7 +114,7 @@ passo "2/5 Copiando os arquivos novos"
 # .env, certificado, revisoes/, pronto/ e node_modules/ ficam como estão
 rm -rf "$APP/src" "$APP/scripts" "$APP/migrations" "$APP/public" "$APP/.output"
 tar -C "$ORIGEM" \
-  --exclude=./.env --exclude=./.env.anterior --exclude='./certificado.*' \
+  --exclude=./.env --exclude=./.env.anterior --exclude='./certificado.*' --exclude=./.banco-local \
   --exclude=./node_modules --exclude=./.git --exclude=./revisoes --exclude=./pronto --exclude=./.output --exclude=./backups \
   -cf - . | tar -C "$APP" -xf -
 chmod +x "$APP/iniciar.sh" "$APP/instalar.sh" "$APP/atualizar.sh" 2>/dev/null || true

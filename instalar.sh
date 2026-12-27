@@ -165,23 +165,11 @@ ok "ferramentas instaladas"
 # ---------------------------------------------------------------- 3. banco local
 passo "3/10 Banco de dados"
 if [ "$BANCO" = "local" ]; then
-  dpkg -s postgresql >/dev/null 2>&1 || sudo apt-get install -y -qq postgresql >/dev/null
-  sudo systemctl enable --now postgresql >/dev/null 2>&1 || true
-  pg() { (cd /tmp && sudo -u postgres psql -v ON_ERROR_STOP=1 -qtA "$@"); }
-  for _ in $(seq 1 15); do pg -c "select 1" >/dev/null 2>&1 && break; sleep 1; done
+  # o mesmo script da tela Configuração › Banco de Dados (instala o PostgreSQL e cria o banco)
+  APP="$APP" bash "$ORIGEM/banco-local.sh" || erro "Não consegui preparar o banco local."
   if [ -z "${DATABASE_URL:-}" ]; then
-    SENHA_DB="$(openssl rand -hex 16)"
-    if [ "$(pg -c "select 1 from pg_roles where rolname = 'haloop'")" = "1" ]; then
-      pg -c "alter role haloop with login password '$SENHA_DB'"
-    else
-      pg -c "create role haloop with login password '$SENHA_DB'"
-    fi
-    [ "$(pg -c "select 1 from pg_database where datname = 'haloop_vendas'")" = "1" ] ||
-      pg -c "create database haloop_vendas owner haloop encoding 'UTF8' template template0"
-    DATABASE_URL="postgresql://haloop:$SENHA_DB@127.0.0.1:5432/haloop_vendas"
-    ok "PostgreSQL $(pg -c 'show server_version' | cut -d' ' -f1) com o banco haloop_vendas (a senha fica só no .env)"
-  else
-    ok "PostgreSQL local mantido"
+    DATABASE_URL="$(sed -n "s/^DATABASE_URL_LOCAL=//p" "$APP/.banco-local" | tail -1 | sed -E "s/^'(.*)'$/\1/")"
+    [ -n "$DATABASE_URL" ] || erro "O banco local não ficou registrado em $APP/.banco-local."
   fi
 else
   ok "banco na nuvem (Supabase)"
@@ -219,10 +207,10 @@ if [ "$REINSTALAR" = "sim" ]; then
   sudo rm -rf "$APP/src" "$APP/pronto" "$APP/.output"
 fi
 if [ "$ORIGEM" != "$APP" ]; then
-  sudo tar -C "$ORIGEM" --exclude=./.env --exclude='./certificado.*' --exclude=./node_modules --exclude=./.git --exclude=./backups -cf - . | sudo tar -C "$APP" -xf -
+  sudo tar -C "$ORIGEM" --exclude=./.env --exclude='./certificado.*' --exclude=./.banco-local --exclude=./node_modules --exclude=./.git --exclude=./backups -cf - . | sudo tar -C "$APP" -xf -
 fi
 sudo chown -R "$EU":"$EU" "$APP"
-chmod +x "$APP/iniciar.sh" "$APP/atualizar.sh" 2>/dev/null || true
+chmod +x "$APP/iniciar.sh" "$APP/atualizar.sh" "$APP/banco-local.sh" 2>/dev/null || true
 chmod +x "$APP/iniciar.sh"
 mkdir -p "$APP/revisoes"
 ok "arquivos em $APP"
