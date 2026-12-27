@@ -501,15 +501,6 @@ export function AppShell({ children }) {
                   <Icone nome="tema" />
                   Tema
                 </Link>
-                {profile.role === "superadmin" ? (
-                  <Link
-                    to="/configuracao"
-                    className={`flex w-full items-center gap-2 rounded border border-line px-3 py-2.5 text-left text-sm font-semibold hover:border-accent ${path.startsWith("/configuracao") ? "bg-accent text-accent-fg" : ""}`}
-                  >
-                    <Icone nome="empresa" />
-                    Configuração
-                  </Link>
-                ) : null}
               </div>
             ) : null}
             <div className="border-t border-line px-4 py-3">
@@ -590,16 +581,6 @@ export function AppShell({ children }) {
                   className={`inline-flex h-10 w-10 items-center justify-center rounded ${path.startsWith("/tema") ? "bg-accent text-accent-fg" : "text-muted hover:bg-white/5 hover:text-ink"}`}
                 >
                   <Icone nome="tema" />
-                </Link>
-              ) : null}
-              {profile?.role === "superadmin" ? (
-                <Link
-                  to="/configuracao"
-                  title="Configuração"
-                  aria-label="Configuração"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded text-muted hover:bg-white/5 hover:text-ink"
-                >
-                  <Icone nome="empresa" />
                 </Link>
               ) : null}
             </nav>

@@ -35,6 +35,7 @@ import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
 import { Route as AppRelatoriosTiRouteImport } from './routes/_app/relatorios-ti'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
+import { Route as AppTemasSistemaRouteImport } from './routes/_app/temas-sistema'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiNotaTokenRouteImport } from './routes/api/nota/$token'
 
@@ -167,6 +168,11 @@ const AppTemaRoute = AppTemaRouteImport.update({
   path: '/tema',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppTemasSistemaRoute = AppTemasSistemaRouteImport.update({
+  id: '/temas-sistema',
+  path: '/temas-sistema',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -204,6 +210,7 @@ export interface FileRoutesByFullPath {
   '/relatorios': typeof AppRelatoriosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
+  '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
 }
@@ -233,6 +240,7 @@ export interface FileRoutesByTo {
   '/relatorios': typeof AppRelatoriosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
+  '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
 }
@@ -264,6 +272,7 @@ export interface FileRoutesById {
   '/_app/relatorios': typeof AppRelatoriosRoute
   '/_app/relatorios-ti': typeof AppRelatoriosTiRoute
   '/_app/tema': typeof AppTemaRoute
+  '/_app/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
 }
@@ -295,6 +304,7 @@ export interface FileRouteTypes {
     | '/relatorios'
     | '/relatorios-ti'
     | '/tema'
+    | '/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
   fileRoutesByTo: FileRoutesByTo
@@ -324,6 +334,7 @@ export interface FileRouteTypes {
     | '/relatorios'
     | '/relatorios-ti'
     | '/tema'
+    | '/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
   id:
@@ -354,6 +365,7 @@ export interface FileRouteTypes {
     | '/_app/relatorios'
     | '/_app/relatorios-ti'
     | '/_app/tema'
+    | '/_app/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
   fileRoutesById: FileRoutesById
@@ -550,6 +562,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTemaRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/temas-sistema': {
+      id: '/_app/temas-sistema'
+      path: '/temas-sistema'
+      fullPath: '/temas-sistema'
+      preLoaderRoute: typeof AppTemasSistemaRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -591,6 +610,7 @@ interface AppRouteRouteChildren {
   AppRelatoriosRoute: typeof AppRelatoriosRoute
   AppRelatoriosTiRoute: typeof AppRelatoriosTiRoute
   AppTemaRoute: typeof AppTemaRoute
+  AppTemasSistemaRoute: typeof AppTemasSistemaRoute
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
@@ -617,6 +637,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppRelatoriosRoute: AppRelatoriosRoute,
   AppRelatoriosTiRoute: AppRelatoriosTiRoute,
   AppTemaRoute: AppTemaRoute,
+  AppTemasSistemaRoute: AppTemasSistemaRoute,
 }
 
 const AppRouteRouteWithChildren = AppRouteRoute._addFileChildren(
