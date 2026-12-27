@@ -2203,3 +2203,116 @@ export const estornarEntrada = createServerFn({ method: "POST" })
       return { ok: true };
     });
   });
+
+// ---------------------------------------------------------------------------
+// rev.57: E-mail de envio (SMTP) — Configuração › E-mail (só o superadmin)
+// ---------------------------------------------------------------------------
+
+const emailValido = (valor) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(valor ?? ""));
+
+function lerFormSmtp(input) {
+  const row = input ?? {};
+  const host = clip(row.host, 120).toLowerCase().replace(/\s/g, "");
+  const porta = Math.trunc(num(row.porta));
+  const usuario = clip(row.usuario, 160).toLowerCase().replace(/\s/g, "");
+  const remetenteEmail = clip(row.remetenteEmail, 160).toLowerCase().replace(/\s/g, "");
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host))
+    throw new Error("Informe o servidor SMTP (ex.: mail.haloop.com.br).");
+  if (porta < 1 || porta > 65535) throw new Error("Porta inválida. Use 465 (SSL) ou 587 (STARTTLS).");
+  if (!emailValido(usuario))
+    throw new Error("O usuário é o próprio endereço de e-mail (ex.: nfe@haloop.com.br).");
+  if (remetenteEmail && !emailValido(remetenteEmail)) throw new Error("E-mail do remetente inválido.");
+  return {
+    host,
+    porta,
+    seguranca: row.seguranca === "starttls" ? "starttls" : "ssl",
+    usuario,
+    // senha vazia = manter a que já está salva
+    senha: String(row.senha ?? "").slice(0, 200),
+    remetenteNome: clip(row.remetenteNome, 80),
+    remetenteEmail,
+  };
+}
+
+export const getEmailConfig = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await exigirSuper(context.userId);
+    const { lerSmtp } = await import("@/lib/email.server");
+    const c = await lerSmtp();
+    return {
+      host: c.host,
+      porta: c.porta,
+      seguranca: c.seguranca,
+      usuario: c.usuario,
+      remetenteNome: c.remetenteNome,
+      remetenteEmail: c.remetenteEmail,
+      senhaSalva: Boolean(c.senhaCifrada),
+      testadoEm: c.testadoEm,
+    };
+  });
+
+export const saveEmailConfig = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(lerFormSmtp)
+  .handler(async ({ context, data }) => {
+    await exigirSuper(context.userId);
+    const { cifrarSenha, lerSmtp } = await import("@/lib/email.server");
+    const atual = await lerSmtp();
+    if (!data.senha && !atual.senhaCifrada) throw new Error("Informe a senha do e-mail.");
+    const senha = data.senha ? cifrarSenha(data.senha) : atual.senhaCifrada;
+    // mudou servidor, porta, usuário ou senha: o teste anterior deixa de valer
+    const mudou =
+      Boolean(data.senha) ||
+      data.host !== atual.host ||
+      data.porta !== atual.porta ||
+      data.seguranca !== atual.seguranca ||
+      data.usuario !== atual.usuario;
+    const sql = await getSql();
+    await sql`
+      update empresa set smtp_host = ${data.host}, smtp_porta = ${data.porta}, smtp_seguranca = ${data.seguranca},
+        smtp_usuario = ${data.usuario}, smtp_senha = ${senha}, smtp_remetente_nome = ${data.remetenteNome},
+        smtp_remetente_email = ${data.remetenteEmail},
+        smtp_testado_em = case when ${mudou} then null else smtp_testado_em end
+      where id = 1
+    `;
+    return { ok: true };
+  });
+
+export const testarEmail = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const para = clip(input?.para, 160).toLowerCase().replace(/\s/g, "");
+    if (!emailValido(para)) throw new Error("Informe para qual e-mail mandar o teste.");
+    return { para, form: lerFormSmtp(input?.form) };
+  })
+  .handler(async ({ context, data }) => {
+    await exigirSuper(context.userId);
+    const { decifrarSenha, enviarEmail, lerSmtp } = await import("@/lib/email.server");
+    const atual = await lerSmtp();
+    // testa o que está na tela (antes de salvar); sem senha digitada, usa a salva
+    const senha = data.form.senha || decifrarSenha(atual.senhaCifrada);
+    if (!senha) throw new Error("Informe a senha do e-mail.");
+    const quando = new Date().toLocaleString("pt-BR", { timeZone: "America/Araguaina" });
+    await enviarEmail({
+      para: data.para,
+      assunto: "Teste de e-mail do sistema de vendas",
+      texto:
+        `Este é um e-mail de teste enviado pelo sistema de vendas em ${quando}.\n\n` +
+        `Servidor: ${data.form.host}:${data.form.porta} (${data.form.seguranca.toUpperCase()})\n` +
+        `Conta: ${data.form.usuario}\n\nSe você recebeu esta mensagem, o envio de notas por e-mail está pronto.`,
+      cfg: { ...data.form, senha },
+    });
+    // marca como testado só se o teste foi com a configuração que está salva
+    const igual =
+      atual.host === data.form.host &&
+      atual.porta === data.form.porta &&
+      atual.seguranca === data.form.seguranca &&
+      atual.usuario === data.form.usuario &&
+      (!data.form.senha || data.form.senha === decifrarSenha(atual.senhaCifrada));
+    if (igual) {
+      const sql = await getSql();
+      await sql`update empresa set smtp_testado_em = now() where id = 1`;
+    }
+    return { ok: true, salvo: igual };
+  });

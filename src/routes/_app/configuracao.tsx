@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { CampoImagem } from "@/components/campo-imagem";
 import { ConfigGate } from "@/components/config-gate";
 import { EmpresaPage } from "@/components/empresa-page";
+import { EmailConfig } from "@/components/email-config";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { imagemPadrao } from "@/lib/imagens-padrao";
 import { MODELOS_TEMA } from "@/lib/modelos-tema";
@@ -512,7 +513,7 @@ function Cor({ label, value, onChange }) {
     </Field>
   );
 }
-const abas = ["Temas", "Minha empresa", "Grupos"];
+const abas = ["Temas", "Minha empresa", "Grupos", "E-mail"];
 export function ConfigPage() {
   const [aba, setAba] = useState("Temas");
   const marca = useMarca();
@@ -534,6 +535,7 @@ export function ConfigPage() {
         {aba === "Temas" ? <TemaPainel marca={marca} embutido onClose={() => undefined} /> : null}
         {aba === "Minha empresa" ? <EmpresaPage /> : null}
         {aba === "Grupos" ? <GruposPainel /> : null}
+        {aba === "E-mail" ? <EmailConfig /> : null}
       </div>
     </ConfigGate>
   );
