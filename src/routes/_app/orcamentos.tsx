@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { comCarregando } from "@/lib/carregando";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { caixaAlta, mascaraDocumento, mascaraTelefone } from "@/lib/mascaras";
 import { avisoDocumento } from "@/lib/documento";
@@ -233,12 +234,14 @@ export function OrcamentosPage() {
           id,
         });
       }
-      const nota = await emitirNota({
-        data: {
-          id,
-          tipo,
-        },
-      });
+      const nota = await comCarregando(tipo === "nfe" ? "Emitindo NF-e..." : "Emitindo NFS-e...", () =>
+        emitirNota({
+          data: {
+            id,
+            tipo,
+          },
+        }),
+      );
       if (tipo === "nfe") setNfeNumero(nota.numero);
       else setNfseNumero(nota.numero);
       setAviso(`${tipo === "nfe" ? "NF-e" : "NFS-e"} autorizada. Número ${nota.numero}.`);

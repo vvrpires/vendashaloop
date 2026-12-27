@@ -66,3 +66,57 @@
 .print-only {
   display: none;
 }
+
+/* rev.54: indicador de carregamento global (pontos brancos girando em círculo) */
+.haloop-carregando {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  cursor: progress;
+  transition: background-color 0.2s ease;
+}
+.haloop-carregando-visivel {
+  background: rgb(5 10 18 / 0.55);
+  backdrop-filter: blur(1px);
+}
+.haloop-spinner {
+  position: relative;
+  animation: haloop-girar 2.4s linear infinite;
+}
+.haloop-spinner span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 9999px;
+  background: #fff;
+  animation: haloop-ponto 1.2s ease-in-out infinite;
+}
+@keyframes haloop-girar {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes haloop-ponto {
+  0%,
+  100% {
+    opacity: 0.15;
+    scale: 0.6;
+  }
+  50% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .haloop-spinner,
+  .haloop-spinner span {
+    animation-duration: 3s;
+  }
+}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { comCarregando } from "@/lib/carregando";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { getBanco, saveBanco } from "@/lib/banco.functions";
 import { salvarCertificado, statusCertificado } from "@/lib/certificado.functions";
@@ -352,12 +353,14 @@ function CertificadoCard() {
     setErro("");
     setAviso("");
     try {
-      const salvo = await salvarCertificado({
-        data: {
-          arquivo,
-          senha,
-        },
-      });
+      const salvo = await comCarregando("Salvando o certificado...", () =>
+        salvarCertificado({
+          data: {
+            arquivo,
+            senha,
+          },
+        }),
+      );
       setInstalado(true);
       setSenha("");
       setArquivo("");
@@ -489,7 +492,9 @@ function InutilizarCard() {
     if (!confirm(`Inutilizar a NF-e ${faixa} na SEFAZ? Isso não pode ser desfeito.`)) return;
     setBusy(true);
     try {
-      const r = await inutilizarNfe({ data: { inicio, fim: fim || inicio, justificativa } });
+      const r = await comCarregando("Inutilizando a numeração na SEFAZ...", () =>
+        inutilizarNfe({ data: { inicio, fim: fim || inicio, justificativa } }),
+      );
       setAviso(`Numeração inutilizada. Protocolo ${r.protocolo || "-"}.`);
       setInicio("");
       setFim("");

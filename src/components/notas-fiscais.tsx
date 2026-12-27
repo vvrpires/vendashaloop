@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { comCarregando } from "@/lib/carregando";
 import { Button, SelectInput, TextInput } from "@/components/ui";
 import { baixarNota, cancelarNota, listarNotas } from "@/lib/nfe.functions";
 
@@ -68,7 +69,11 @@ export function NotasFiscais({
     setErro("");
     setOcupado(`${nota.id}-${formato}`);
     try {
-      baixarArquivo(await baixarNota({ data: { notaId: nota.id, formato } }));
+      baixarArquivo(
+        await comCarregando(formato === "pdf" ? "Gerando PDF..." : "Preparando o XML...", () =>
+          baixarNota({ data: { notaId: nota.id, formato } }),
+        ),
+      );
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível baixar.");
     } finally {
@@ -81,7 +86,9 @@ export function NotasFiscais({
     setAviso("");
     setOcupado(`${cancelando.id}-cancelar`);
     try {
-      await cancelarNota({ data: { notaId: cancelando.id, justificativa, motivo } });
+      await comCarregando(`Cancelando ${nomeTipo(cancelando.tipo)}...`, () =>
+        cancelarNota({ data: { notaId: cancelando.id, justificativa, motivo } }),
+      );
       setAviso(`${nomeTipo(cancelando.tipo)} ${cancelando.numero} cancelada.`);
       setCancelando(null);
       setJustificativa("");

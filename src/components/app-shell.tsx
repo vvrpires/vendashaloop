@@ -9,6 +9,7 @@ import { pode } from "@/lib/permissoes";
 import { BrandLogo, fundoStyle, imagemDe, useMarca } from "@/lib/use-marca";
 import { definirSenha, ensureProfile, sinalAtividade, verificarSessao } from "@/lib/vendas.functions";
 import { getBearerToken } from "@/lib/auth/client";
+import { SILENCIOSO } from "@/lib/carregando";
 
 const links = [
   {
@@ -173,7 +174,7 @@ export function AppShell({ children }) {
         });
     };
     const checar = () =>
-      verificarSessao({ data: { bearer: getBearerToken() ?? "" } })
+      verificarSessao({ data: { bearer: getBearerToken() ?? "" }, headers: SILENCIOSO })
         .then((r) => {
           if (!r.ativa) sair();
         })
@@ -181,7 +182,7 @@ export function AppShell({ children }) {
     const atividade = () => {
       if (Date.now() - ultimoSinal < 60e3) return;
       ultimoSinal = Date.now();
-      sinalAtividade().catch(() => checar());
+      sinalAtividade({ headers: SILENCIOSO }).catch(() => checar());
     };
     checar();
     const timer = window.setInterval(checar, 60e3);

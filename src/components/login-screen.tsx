@@ -1,4 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
+import { comCarregando } from "@/lib/carregando";
 import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth/client";
 import { conectarBanco, statusBanco } from "@/lib/banco.functions";
@@ -79,15 +80,17 @@ export function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const found = await findLoginEmail({ data: { username: username.trim() } });
-      const res = await authClient.signIn.email({
-        email: found.email,
-        password,
+      await comCarregando("Entrando...", async () => {
+        const found = await findLoginEmail({ data: { username: username.trim() } });
+        const res = await authClient.signIn.email({
+          email: found.email,
+          password,
+        });
+        if (res.error) throw new Error("Usuário ou senha incorretos.");
+        rememberSessionToken(res.data?.token);
+        await authClient.getSession();
+        await router.navigate({ to: "/painel" });
       });
-      if (res.error) throw new Error("Usuário ou senha incorretos.");
-      rememberSessionToken(res.data?.token);
-      await authClient.getSession();
-      await router.navigate({ to: "/painel" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Usuário ou senha incorretos.");
     } finally {
