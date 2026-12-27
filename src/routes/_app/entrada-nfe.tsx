@@ -163,7 +163,7 @@ export function EntradaNfePage() {
       setForm(null);
       setAviso(
         `Entrada nº ${r.id} lançada: ${r.itens} ${r.itens === 1 ? "item" : "itens"} no estoque` +
-          (r.novos ? `, ${r.novos} ${r.novos === 1 ? "produto novo" : "produtos novos"} no Catálogo.` : "."),
+          (r.novos ? `, ${r.novos} ${r.novos === 1 ? "produto novo" : "produtos novos"} no cadastro.` : "."),
       );
       await carregar();
     } catch (err) {
@@ -322,15 +322,15 @@ export function EntradaNfePage() {
           <Card>
             <p className="font-semibold">Itens da nota</p>
             <p className="mt-1 text-xs text-muted">
-              Vincule cada item a um produto do Catálogo ou cadastre como novo. Se a nota vem em caixa e você
-              vende por unidade, mude a quantidade que entra no estoque: o custo unitário é recalculado.
+              Vincule cada item a um produto já cadastrado ou cadastre como novo. Se a nota vem em caixa e
+              você vende por unidade, mude a quantidade que entra no estoque: o custo unitário é recalculado.
             </p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead className="text-xs font-semibold tracking-wide text-muted uppercase">
                   <tr>
                     <th className="py-2 pr-3">Produto na nota</th>
-                    <th className="py-2 pr-3">Produto no Catálogo</th>
+                    <th className="py-2 pr-3">Produto no cadastro</th>
                     <th className="w-24 py-2 pr-3">Unid.</th>
                     <th className="w-28 py-2 pr-3">Qtd. estoque</th>
                     <th className="w-36 py-2 pr-3">Custo total</th>
@@ -366,7 +366,7 @@ export function EntradaNfePage() {
                       </td>
                       <td className="py-2 pr-3">
                         <SelectInput
-                          aria-label="Produto no Catálogo"
+                          aria-label="Produto no cadastro"
                           value={item.produtoId}
                           onChange={(e) => setItem(index, { produtoId: e.target.value, vinculo: "" })}
                         >

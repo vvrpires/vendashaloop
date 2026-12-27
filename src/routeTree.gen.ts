@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteRouteImport } from './routes/_app/route'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as AppCatalogoRouteImport } from './routes/_app/catalogo'
 import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
@@ -40,6 +41,11 @@ const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppCatalogoRoute = AppCatalogoRouteImport.update({
+  id: '/catalogo',
+  path: '/catalogo',
+  getParentRoute: () => AppRouteRoute,
 } as any)
 const AppClientesRoute = AppClientesRouteImport.update({
   id: '/clientes',
@@ -115,6 +121,7 @@ const ApiNotaTokenRoute = ApiNotaTokenRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/catalogo': typeof AppCatalogoRoute
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
@@ -133,6 +140,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/catalogo': typeof AppCatalogoRoute
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_app': typeof AppRouteRouteWithChildren
   '/login': typeof LoginRoute
+  '/_app/catalogo': typeof AppCatalogoRoute
   '/_app/clientes': typeof AppClientesRoute
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
@@ -173,6 +182,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/catalogo'
     | '/clientes'
     | '/configuracao'
     | '/conta'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/catalogo'
     | '/clientes'
     | '/configuracao'
     | '/conta'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_app'
     | '/login'
+    | '/_app/catalogo'
     | '/_app/clientes'
     | '/_app/configuracao'
     | '/_app/conta'
@@ -256,6 +268,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/catalogo': {
+      id: '/_app/catalogo'
+      path: '/catalogo'
+      fullPath: '/catalogo'
+      preLoaderRoute: typeof AppCatalogoRouteImport
+      parentRoute: typeof AppRouteRoute
     }
     '/_app/clientes': {
       id: '/_app/clientes'
@@ -359,6 +378,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteRouteChildren {
+  AppCatalogoRoute: typeof AppCatalogoRoute
   AppClientesRoute: typeof AppClientesRoute
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
@@ -374,6 +394,7 @@ interface AppRouteRouteChildren {
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppCatalogoRoute: AppCatalogoRoute,
   AppClientesRoute: AppClientesRoute,
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,

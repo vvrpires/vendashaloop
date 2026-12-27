@@ -2317,3 +2317,37 @@ export const testarEmail = createServerFn({ method: "POST" })
     }
     return { ok: true, salvo: igual };
   });
+
+// rev.61: Catálogo (tl_catalogo) — consulta comercial somente leitura: preço e disponibilidade, sem custo
+export const listCatalogo = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    exigirAlgum(await member(context.userId), ["produtos", "orcamentos"]);
+    const rows = await (await getSql())`
+      select id, descricao, valor, unidade, tipo, controla_estoque, estoque_minimo, estoque_saldo
+      from produtos order by descricao
+    `;
+    return rows.map((row) => {
+      const produto = row.tipo === "produto";
+      const controla = produto && Boolean(row.controla_estoque);
+      const saldo = num(row.estoque_saldo);
+      return {
+        id: String(row.id),
+        descricao: String(row.descricao ?? ""),
+        tipo: produto ? "produto" : "servico",
+        unidade: String(row.unidade || "UNI"),
+        valor: num(row.valor),
+        controlaEstoque: controla,
+        saldo: controla ? saldo : null,
+        situacao: !produto
+          ? "servico"
+          : !controla
+            ? "sem_controle"
+            : saldo <= 0
+              ? "sem_estoque"
+              : saldo <= num(row.estoque_minimo)
+                ? "baixo"
+                : "disponivel",
+      };
+    });
+  });

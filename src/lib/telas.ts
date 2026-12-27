@@ -1,0 +1,196 @@
+// rev.61: mapa central das telas do sistema.
+// Cada tela tem um código fixo `tl_` (aparece discreto no rodapé da tela e na busca Ctrl+K), o nome,
+// a rota, o módulo do menu e a permissão que libera o acesso. Só entram aqui as telas que já existem:
+// telas futuras (Contas a Pagar, Compras...) entram quando ficarem prontas.
+import { pode } from "@/lib/permissoes";
+
+export type Modulo = "principal" | "vendas" | "financeiro" | "suprimentos" | "ti" | "sistema";
+
+export type Tela = {
+  code: string;
+  name: string; // nome completo (busca e título)
+  menu: string; // nome curto no menu
+  route: string;
+  modulo: Modulo;
+  submodulo?: string; // ex.: Almoxarifado dentro de Suprimentos
+  perm: string; // permissão necessária ("" = todo usuário logado)
+  papeis?: string[]; // quando só alguns papéis entram (admin / superadmin)
+  icone: string;
+  menuLateral: boolean; // false = só pela busca e pelos botões do rodapé do menu
+};
+
+export const MODULOS: { id: Modulo; nome: string }[] = [
+  { id: "principal", nome: "Principal" },
+  { id: "vendas", nome: "Vendas" },
+  { id: "financeiro", nome: "Financeiro" },
+  { id: "suprimentos", nome: "Suprimentos" },
+  { id: "ti", nome: "Gestão de TI" },
+  { id: "sistema", nome: "Sistema" },
+];
+
+export const TELAS: Tela[] = [
+  {
+    code: "tl_painel",
+    name: "Painel",
+    menu: "Painel",
+    route: "/painel",
+    modulo: "principal",
+    perm: "painel",
+    icone: "painel",
+    menuLateral: true,
+  },
+  {
+    code: "tl_clientes",
+    name: "Clientes",
+    menu: "Clientes",
+    route: "/clientes",
+    modulo: "vendas",
+    perm: "clientes",
+    icone: "clientes",
+    menuLateral: true,
+  },
+  {
+    code: "tl_orcamentos",
+    name: "Orçamentos",
+    menu: "Orçamentos",
+    route: "/orcamentos",
+    modulo: "vendas",
+    perm: "orcamentos",
+    icone: "orcamentos",
+    menuLateral: true,
+  },
+  {
+    code: "tl_catalogo",
+    name: "Catálogo (consulta)",
+    menu: "Catálogo",
+    route: "/catalogo",
+    modulo: "vendas",
+    perm: "produtos",
+    icone: "catalogo",
+    menuLateral: true,
+  },
+  {
+    code: "tl_rel_vendas",
+    name: "Relatórios de Vendas",
+    menu: "Relatórios",
+    route: "/relatorios",
+    modulo: "vendas",
+    perm: "relatorios",
+    icone: "relatorios",
+    menuLateral: true,
+  },
+  {
+    code: "tl_estoque",
+    name: "Posição / Mov. de Estoque",
+    menu: "Posição de Estoque",
+    route: "/estoque",
+    modulo: "suprimentos",
+    submodulo: "Almoxarifado",
+    perm: "estoque",
+    icone: "estoque",
+    menuLateral: true,
+  },
+  {
+    code: "tl_produtos",
+    name: "Cadastro de Produtos e Serviços",
+    menu: "Produtos e Serviços",
+    route: "/produtos",
+    modulo: "suprimentos",
+    submodulo: "Almoxarifado",
+    perm: "produtos_editar",
+    icone: "produtos",
+    menuLateral: true,
+  },
+  {
+    code: "tl_nfe_entrada",
+    name: "Entrada de NF-e",
+    menu: "Entrada de NF-e",
+    route: "/entrada-nfe",
+    modulo: "suprimentos",
+    submodulo: "Almoxarifado",
+    perm: "entrada_nfe",
+    icone: "entrada",
+    menuLateral: true,
+  },
+  {
+    code: "tl_usuarios",
+    name: "Usuários",
+    menu: "Usuários",
+    route: "/equipe",
+    modulo: "ti",
+    perm: "usuarios",
+    icone: "usuarios",
+    menuLateral: true,
+  },
+  {
+    code: "tl_minha_conta",
+    name: "Minha conta",
+    menu: "Minha conta",
+    route: "/conta",
+    modulo: "sistema",
+    perm: "",
+    icone: "conta",
+    menuLateral: true,
+  },
+  {
+    code: "tl_tema",
+    name: "Tema",
+    menu: "Tema",
+    route: "/tema",
+    modulo: "sistema",
+    perm: "",
+    papeis: ["admin", "superadmin"],
+    icone: "tema",
+    menuLateral: false,
+  },
+  {
+    code: "tl_configuracao",
+    name: "Configuração (temas, empresa, grupos, e-mail, banco de dados)",
+    menu: "Configuração",
+    route: "/configuracao",
+    modulo: "sistema",
+    perm: "",
+    papeis: ["superadmin"],
+    icone: "empresa",
+    menuLateral: false,
+  },
+];
+
+type Perfil = { role: string; permissoes: string } | null | undefined;
+
+export function podeVerTela(tela: Tela, perfil: Perfil): boolean {
+  if (!perfil) return false;
+  if (tela.papeis && !tela.papeis.includes(perfil.role)) return false;
+  return !tela.perm || pode(perfil.role, perfil.permissoes, tela.perm);
+}
+
+/** Tela da rota atual (a rota mais longa que bate). */
+export function telaDaRota(caminho: string): Tela | undefined {
+  return TELAS.filter((t) => caminho === t.route || caminho.startsWith(`${t.route}/`)).sort(
+    (a, b) => b.route.length - a.route.length,
+  )[0];
+}
+
+const semAcento = (texto: string) =>
+  texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+/** Busca rápida (Ctrl+K): por código tl_, nome ou módulo. */
+export function buscarTelas(termo: string, perfil: Perfil): Tela[] {
+  const q = semAcento(termo.trim());
+  const visiveis = TELAS.filter((t) => podeVerTela(t, perfil));
+  if (!q) return visiveis;
+  const nomeModulo = (t: Tela) => MODULOS.find((m) => m.id === t.modulo)?.nome ?? "";
+  return visiveis
+    .map((t) => {
+      const code = t.code.toLowerCase();
+      const alvo = semAcento(`${t.name} ${t.menu} ${nomeModulo(t)} ${t.submodulo ?? ""}`);
+      const pontos = code === q || code === `tl_${q}` ? 3 : code.includes(q) ? 2 : alvo.includes(q) ? 1 : 0;
+      return { t, pontos };
+    })
+    .filter((x) => x.pontos > 0)
+    .sort((a, b) => b.pontos - a.pontos)
+    .map((x) => x.t);
+}

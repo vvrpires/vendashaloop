@@ -81,9 +81,10 @@ export function ProdutosPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-3xl font-medium tracking-tight">Catálogo</h1>
+        <h1 className="font-display text-3xl font-medium tracking-tight">Cadastro de Produtos e Serviços</h1>
         <p className="text-sm text-muted">
-          Serviços e produtos com valor padrão para montar orçamentos mais rápido.
+          Almoxarifado: único lugar para cadastrar e editar produtos e serviços. Serviço não entra no estoque.
+          A equipe de vendas consulta tudo no Catálogo.
         </p>
       </div>
       <Card>
@@ -220,7 +221,9 @@ export function ProdutosPage() {
         </form>
       </Card>
       <Card>
-        {rows.length === 0 ? <p className="text-sm text-muted">Catálogo vazio.</p> : null}
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted">Nenhum produto ou serviço cadastrado.</p>
+        ) : null}
         <ul className="divide-y divide-line">
           {rows.map((row) => (
             <li

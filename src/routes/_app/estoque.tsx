@@ -91,8 +91,7 @@ export function EstoquePage() {
       <div>
         <h1 className="font-display text-3xl font-medium tracking-tight">Estoque</h1>
         <p className="text-sm text-muted">
-          Produtos do Catálogo com controle de estoque. A venda confirmada dá baixa sozinha; o cancelamento
-          devolve.
+          Produtos com controle de estoque. A venda confirmada dá baixa sozinha; o cancelamento devolve.
         </p>
       </div>
       {erro ? <p className="text-sm text-danger">{erro}</p> : null}
@@ -190,7 +189,8 @@ export function EstoquePage() {
         </div>
         {dados && dados.itens.length === 0 ? (
           <p className="mt-3 text-sm text-muted">
-            Nenhum produto controla estoque. No Catálogo, marque "Controlar estoque" nos produtos.
+            Nenhum produto controla estoque. Em Cadastro de Produtos e Serviços, marque "Controlar estoque"
+            nos produtos.
           </p>
         ) : null}
         {itens.length ? (

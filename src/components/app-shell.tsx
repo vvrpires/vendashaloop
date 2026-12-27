@@ -1,72 +1,16 @@
-import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { LoginPage } from "@/components/login-screen";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { authClient } from "@/lib/auth/client";
 import { UserButton } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { pode } from "@/lib/permissoes";
+import { MODULOS, TELAS, buscarTelas, podeVerTela, telaDaRota } from "@/lib/telas";
 import { BrandLogo, fundoStyle, imagemDe, useMarca } from "@/lib/use-marca";
 import { definirSenha, ensureProfile, sinalAtividade, verificarSessao } from "@/lib/vendas.functions";
 import { getBearerToken } from "@/lib/auth/client";
 import { SILENCIOSO } from "@/lib/carregando";
 
-const links = [
-  {
-    to: "/painel",
-    label: "Painel",
-    perm: "painel",
-    icone: "painel",
-  },
-  {
-    to: "/orcamentos",
-    label: "Orçamentos",
-    perm: "orcamentos",
-    icone: "orcamentos",
-  },
-  {
-    to: "/clientes",
-    label: "Clientes",
-    perm: "clientes",
-    icone: "clientes",
-  },
-  {
-    to: "/produtos",
-    label: "Catálogo",
-    perm: "produtos",
-    icone: "produtos",
-  },
-  {
-    to: "/estoque",
-    label: "Estoque",
-    perm: "estoque",
-    icone: "estoque",
-  },
-  {
-    to: "/entrada-nfe",
-    label: "Entrada de NF-e",
-    perm: "entrada_nfe",
-    icone: "entrada",
-  },
-  {
-    to: "/relatorios",
-    label: "Relatórios",
-    perm: "relatorios",
-    icone: "relatorios",
-  },
-  {
-    to: "/equipe",
-    label: "Usuários",
-    perm: "usuarios",
-    icone: "usuarios",
-  },
-  {
-    to: "/conta",
-    label: "Minha conta",
-    perm: "",
-    icone: "conta",
-  },
-];
 function Icone({ nome }) {
   const comum = {
     fill: "none",
@@ -81,6 +25,15 @@ function Icone({ nome }) {
         <>
           <path d="M3 8l9-5 9 5v8l-9 5-9-5z" {...comum} />
           <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
+        </>
+      ) : null}
+      {nome === "catalogo" ? (
+        <>
+          <path
+            d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"
+            {...comum}
+          />
+          <path d="M12 6v13.5" {...comum} />
         </>
       ) : null}
       {nome === "entrada" ? (
@@ -166,6 +119,98 @@ function MenuLinhas() {
     </span>
   );
 }
+// rev.61: busca rápida de telas (Ctrl+K) — por código tl_, nome ou módulo
+function BuscaRapida({ aberta, onFechar, perfil }) {
+  const navigate = useNavigate();
+  const [termo, setTermo] = useState("");
+  const [sel, setSel] = useState(0);
+  const campo = useRef<HTMLInputElement>(null);
+  const achadas = buscarTelas(termo, perfil);
+  useEffect(() => {
+    if (!aberta) return;
+    setTermo("");
+    setSel(0);
+    setTimeout(() => campo.current?.focus(), 0);
+  }, [aberta]);
+  useEffect(() => setSel(0), [termo]);
+  if (!aberta) return null;
+  const ir = (tela) => {
+    onFechar();
+    if (tela) void navigate({ to: tela.route });
+  };
+  const nomeModulo = (t) =>
+    [MODULOS.find((m) => m.id === t.modulo)?.nome, t.submodulo].filter(Boolean).join(" › ");
+  return (
+    <div
+      className="no-print fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[12vh]"
+      onMouseDown={onFechar}
+    >
+      <div
+        role="dialog"
+        aria-label="Busca rápida de telas"
+        className="w-full max-w-xl overflow-hidden rounded-lg border border-line bg-surface shadow-2xl"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <input
+          ref={campo}
+          value={termo}
+          placeholder="Buscar tela pelo nome ou código (ex.: tl_estoque)"
+          className="w-full border-b border-line bg-transparent px-4 py-3.5 text-ink outline-none"
+          onChange={(e) => setTermo(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSel((i) => Math.min(i + 1, achadas.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSel((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              ir(achadas[sel]);
+            } else if (e.key === "Escape") onFechar();
+          }}
+        />
+        <ul className="max-h-80 overflow-y-auto py-1">
+          {achadas.length === 0 ? (
+            <li className="px-4 py-3 text-sm text-muted">Nenhuma tela encontrada.</li>
+          ) : null}
+          {achadas.map((t, i) => (
+            <li key={t.code}>
+              <button
+                type="button"
+                className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left ${i === sel ? "bg-accent/15" : "hover:bg-white/5"}`}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => ir(t)}
+              >
+                <span className="flex items-center gap-3">
+                  <Icone nome={t.icone} />
+                  <span>
+                    <span className="block text-sm font-semibold">{t.name}</span>
+                    <span className="block text-xs text-muted">{nomeModulo(t)}</span>
+                  </span>
+                </span>
+                <code className="rounded bg-form px-1.5 py-0.5 text-xs text-muted">{t.code}</code>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <p className="border-t border-line px-4 py-2 text-xs text-muted">
+          ↑ ↓ para escolher · Enter para abrir · Esc para fechar
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const FECHADOS = "haloop-menu-fechados";
+function lerFechados(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(FECHADOS) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
 export function AppShell({ children }) {
   const { user, isPending } = useCurrentUserState();
   const [profile, setProfile] = useState(null);
@@ -178,6 +223,28 @@ export function AppShell({ children }) {
   const [senhaBusy, setSenhaBusy] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const [recolhido, setRecolhido] = useState(false);
+  const [busca, setBusca] = useState(false);
+  const [fechados, setFechados] = useState<string[]>([]);
+  useEffect(() => setFechados(lerFechados()), []);
+  useEffect(() => {
+    const atalho = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setBusca((b) => !b);
+      }
+    };
+    window.addEventListener("keydown", atalho);
+    return () => window.removeEventListener("keydown", atalho);
+  }, []);
+  function alternarModulo(chave: string) {
+    const novo = fechados.includes(chave) ? fechados.filter((c) => c !== chave) : [...fechados, chave];
+    setFechados(novo);
+    try {
+      localStorage.setItem(FECHADOS, JSON.stringify(novo));
+    } catch {
+      // sem armazenamento: vale só nesta aba
+    }
+  }
   // rev.48: tempo de sessão por inatividade. Clique ou tecla conta como atividade (no máximo 1 aviso por minuto);
   // a cada minuto confere se a sessão ainda vale e, se expirou, sai e volta para o login.
   useEffect(() => {
@@ -270,9 +337,17 @@ export function AppShell({ children }) {
       setSenhaBusy(false);
     }
   }
-  const visiveis = links.filter(
-    (link) => !link.perm || (profile ? pode(profile.role, profile.permissoes, link.perm) : false),
-  );
+  const visiveis = TELAS.filter((t) => t.menuLateral && podeVerTela(t, profile));
+  const telaAtual = telaDaRota(path);
+  // módulos (e submódulos) com as telas que o usuário vê; módulo sem tela não aparece
+  const secoes = MODULOS.map((m) => {
+    const telas = visiveis.filter((t) => t.modulo === m.id);
+    const subs = [...new Set(telas.map((t) => t.submodulo ?? ""))];
+    return {
+      ...m,
+      partes: subs.map((sub) => ({ sub, telas: telas.filter((t) => (t.submodulo ?? "") === sub) })),
+    };
+  }).filter((m) => m.partes.length);
   const largo = menuAberto || !recolhido;
   return (
     <div className="min-h-screen bg-bg text-ink lg:flex" style={fundoSistema}>
@@ -301,18 +376,68 @@ export function AppShell({ children }) {
                 <MenuLinhas />
               </button>
             </div>
-            <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3">
-              {visiveis.map((link) => {
-                const active = path === link.to || path.startsWith(`${link.to}/`);
-                return (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    className={`flex items-center gap-2 rounded px-3 py-2.5 text-sm font-semibold ${active ? "bg-accent text-accent-fg" : "text-muted hover:bg-white/5 hover:text-ink"}`}
+            <nav className="flex flex-1 flex-col overflow-y-auto p-3">
+              <button
+                type="button"
+                className="mb-2 flex items-center justify-between rounded border border-line px-3 py-2 text-sm text-muted hover:border-accent hover:text-ink"
+                onClick={() => setBusca(true)}
+              >
+                <span className="flex items-center gap-2">
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4"
+                    aria-hidden
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
                   >
-                    <Icone nome={link.icone} />
-                    {link.label}
-                  </Link>
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+                  </svg>
+                  Buscar tela
+                </span>
+                <kbd className="rounded border border-line px-1.5 text-[10px]">Ctrl K</kbd>
+              </button>
+              {secoes.map((m) => {
+                const fechado = fechados.includes(m.id) && !m.partes.some((p) => p.telas.includes(telaAtual));
+                return (
+                  <div key={m.id} className="mt-2">
+                    {m.id !== "principal" ? (
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-semibold tracking-wider text-muted uppercase hover:text-ink"
+                        aria-expanded={!fechado}
+                        onClick={() => alternarModulo(m.id)}
+                      >
+                        {m.nome}
+                        <span className={`transition-transform ${fechado ? "-rotate-90" : ""}`}>▾</span>
+                      </button>
+                    ) : null}
+                    {fechado
+                      ? null
+                      : m.partes.map((parte) => (
+                          <div key={parte.sub || "geral"} className="flex flex-col gap-1">
+                            {parte.sub ? (
+                              <p className="px-3 pt-1 pb-0.5 text-[11px] font-semibold text-muted/80">
+                                {parte.sub}
+                              </p>
+                            ) : null}
+                            {parte.telas.map((link) => {
+                              const active = telaAtual?.code === link.code;
+                              return (
+                                <Link
+                                  key={link.code}
+                                  to={link.route}
+                                  className={`flex items-center gap-2 rounded px-3 py-2 text-sm font-semibold ${parte.sub ? "pl-5" : ""} ${active ? "bg-accent text-accent-fg" : "text-muted hover:bg-white/5 hover:text-ink"}`}
+                                >
+                                  <Icone nome={link.icone} />
+                                  {link.menu}
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        ))}
+                  </div>
                 );
               })}
             </nav>
@@ -364,20 +489,48 @@ export function AppShell({ children }) {
               <img src={imagemDe(marca, "logoMenu")} alt="" className="h-8 w-8 object-contain" />
             ) : null}
             <nav className="mt-2 flex w-full flex-col items-center gap-1">
-              {visiveis.map((link) => {
-                const active = path === link.to || path.startsWith(`${link.to}/`);
-                return (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    title={link.label}
-                    aria-label={link.label}
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded ${active ? "bg-accent text-accent-fg" : "text-muted hover:bg-white/5 hover:text-ink"}`}
-                  >
-                    <Icone nome={link.icone} />
-                  </Link>
-                );
-              })}
+              <button
+                type="button"
+                title="Buscar tela (Ctrl+K)"
+                aria-label="Buscar tela"
+                className="inline-flex h-10 w-10 items-center justify-center rounded text-muted hover:bg-white/5 hover:text-ink"
+                onClick={() => setBusca(true)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5"
+                  aria-hidden
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.8}
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+                </svg>
+              </button>
+              {secoes.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex w-full flex-col items-center gap-1 border-t border-line/60 pt-1"
+                >
+                  {m.partes
+                    .flatMap((p) => p.telas)
+                    .map((link) => {
+                      const active = telaAtual?.code === link.code;
+                      return (
+                        <Link
+                          key={link.code}
+                          to={link.route}
+                          title={`${link.name} (${link.code})`}
+                          aria-label={link.name}
+                          className={`inline-flex h-10 w-10 items-center justify-center rounded ${active ? "bg-accent text-accent-fg" : "text-muted hover:bg-white/5 hover:text-ink"}`}
+                        >
+                          <Icone nome={link.icone} />
+                        </Link>
+                      );
+                    })}
+                </div>
+              ))}
               {profile?.role === "admin" || profile?.role === "superadmin" ? (
                 <Link
                   to="/tema"
@@ -439,10 +592,27 @@ export function AppShell({ children }) {
                 </Button>
               </form>
             </Card>
+          ) : profile && telaAtual && !podeVerTela(telaAtual, profile) ? (
+            <Card>
+              <h1 className="font-display text-2xl font-medium tracking-tight">Sem acesso a esta tela</h1>
+              <p className="mt-2 text-sm text-muted">
+                Seu perfil não libera <b>{telaAtual.name}</b> ({telaAtual.code}). Peça ao administrador do
+                sistema, ou use a busca (Ctrl+K) para abrir as telas liberadas para você.
+              </p>
+            </Card>
           ) : (
             children
           )}
+          {telaAtual ? (
+            <p
+              className="no-print mt-10 text-right font-mono text-[11px] text-muted/70"
+              title="Código da tela"
+            >
+              {telaAtual.code}
+            </p>
+          ) : null}
         </main>
+        <BuscaRapida aberta={busca} onFechar={() => setBusca(false)} perfil={profile} />
       </div>
     </div>
   );
