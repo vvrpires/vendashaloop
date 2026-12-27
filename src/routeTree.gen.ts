@@ -38,6 +38,7 @@ import { Route as AppPainelRouteImport } from './routes/_app/painel'
 import { Route as AppPerfisRouteImport } from './routes/_app/perfis'
 import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
+import { Route as AppRelatoriosFinanceirosRouteImport } from './routes/_app/relatorios-financeiros'
 import { Route as AppRelatoriosTiRouteImport } from './routes/_app/relatorios-ti'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
 import { Route as AppTemasSistemaRouteImport } from './routes/_app/temas-sistema'
@@ -190,6 +191,12 @@ const AppRelatoriosRoute = AppRelatoriosRouteImport.update({
   path: '/relatorios',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppRelatoriosFinanceirosRoute =
+  AppRelatoriosFinanceirosRouteImport.update({
+    id: '/relatorios-financeiros',
+    path: '/relatorios-financeiros',
+    getParentRoute: () => AppRouteRoute,
+  } as any)
 const AppRelatoriosTiRoute = AppRelatoriosTiRouteImport.update({
   id: '/relatorios-ti',
   path: '/relatorios-ti',
@@ -255,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
+  '/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
   '/temas-sistema': typeof AppTemasSistemaRoute
@@ -292,6 +300,7 @@ export interface FileRoutesByTo {
   '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
+  '/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
   '/temas-sistema': typeof AppTemasSistemaRoute
@@ -331,6 +340,7 @@ export interface FileRoutesById {
   '/_app/perfis': typeof AppPerfisRoute
   '/_app/produtos': typeof AppProdutosRoute
   '/_app/relatorios': typeof AppRelatoriosRoute
+  '/_app/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/_app/relatorios-ti': typeof AppRelatoriosTiRoute
   '/_app/tema': typeof AppTemaRoute
   '/_app/temas-sistema': typeof AppTemasSistemaRoute
@@ -370,6 +380,7 @@ export interface FileRouteTypes {
     | '/perfis'
     | '/produtos'
     | '/relatorios'
+    | '/relatorios-financeiros'
     | '/relatorios-ti'
     | '/tema'
     | '/temas-sistema'
@@ -407,6 +418,7 @@ export interface FileRouteTypes {
     | '/perfis'
     | '/produtos'
     | '/relatorios'
+    | '/relatorios-financeiros'
     | '/relatorios-ti'
     | '/tema'
     | '/temas-sistema'
@@ -445,6 +457,7 @@ export interface FileRouteTypes {
     | '/_app/perfis'
     | '/_app/produtos'
     | '/_app/relatorios'
+    | '/_app/relatorios-financeiros'
     | '/_app/relatorios-ti'
     | '/_app/tema'
     | '/_app/temas-sistema'
@@ -668,6 +681,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRelatoriosRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/relatorios-financeiros': {
+      id: '/_app/relatorios-financeiros'
+      path: '/relatorios-financeiros'
+      fullPath: '/relatorios-financeiros'
+      preLoaderRoute: typeof AppRelatoriosFinanceirosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/relatorios-ti': {
       id: '/_app/relatorios-ti'
       path: '/relatorios-ti'
@@ -747,6 +767,7 @@ interface AppRouteRouteChildren {
   AppPerfisRoute: typeof AppPerfisRoute
   AppProdutosRoute: typeof AppProdutosRoute
   AppRelatoriosRoute: typeof AppRelatoriosRoute
+  AppRelatoriosFinanceirosRoute: typeof AppRelatoriosFinanceirosRoute
   AppRelatoriosTiRoute: typeof AppRelatoriosTiRoute
   AppTemaRoute: typeof AppTemaRoute
   AppTemasSistemaRoute: typeof AppTemasSistemaRoute
@@ -779,6 +800,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppPerfisRoute: AppPerfisRoute,
   AppProdutosRoute: AppProdutosRoute,
   AppRelatoriosRoute: AppRelatoriosRoute,
+  AppRelatoriosFinanceirosRoute: AppRelatoriosFinanceirosRoute,
   AppRelatoriosTiRoute: AppRelatoriosTiRoute,
   AppTemaRoute: AppTemaRoute,
   AppTemasSistemaRoute: AppTemasSistemaRoute,

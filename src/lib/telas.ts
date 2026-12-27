@@ -120,6 +120,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_rel_financeiro",
+    name: "Relatórios Financeiros",
+    menu: "Relatórios Financeiros",
+    route: "/relatorios-financeiros",
+    modulo: "financeiro",
+    perm: "rel_financeiro",
+    icone: "relatorios",
+    menuLateral: true,
+  },
+  {
     code: "tl_contas_bancarias",
     name: "Contas e Caixas",
     menu: "Contas e Caixas",

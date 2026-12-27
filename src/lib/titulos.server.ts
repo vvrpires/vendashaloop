@@ -174,6 +174,8 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
  * abatido = valor - juros + desconto (o que sai do saldo devedor do título).
  */
 export async function baixarTitulo(sql, tipo: "receber" | "pagar", b) {
+  // nomes de tabela/coluna nunca vêm de fora: só estes dois valores
+  if (tipo !== "receber" && tipo !== "pagar") throw new Error("Tipo de título inválido.");
   const tabela = tipo === "receber" ? "cd_contas_receber" : "cd_contas_pagar";
   const campo = tipo === "receber" ? "valor_recebido" : "valor_pago";
   const t = (

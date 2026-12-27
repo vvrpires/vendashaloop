@@ -1269,3 +1269,149 @@ export const listImportacoesOfx = createServerFn({ method: "GET" })
       em: new Date(i.created_at).toISOString(),
     }));
   });
+
+// ---------------------------------------------------------------------------
+// rev.72: Relatórios Financeiros (tl_rel_financeiro)
+// ---------------------------------------------------------------------------
+export const relatorioFinanceiro = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const dia = hoje();
+    const de = dataValida(row.de) ? String(row.de) : dia.slice(0, 8) + "01";
+    const ate = dataValida(row.ate) ? String(row.ate) : dia;
+    if (ate < de) throw new Error("A data final é anterior à inicial.");
+    return { de, ate, contaId: Number(row.contaId) || 0 };
+  })
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, "rel_financeiro");
+    const sql = await getSql();
+    const dia = hoje();
+    // baixas (dinheiro que entrou/saiu) no período, com categoria e forma do título
+    const baixas = await sql`
+      select case when b.receber_id is not null then 'receita' else 'despesa' end as tipo,
+             coalesce(c.nome, 'SEM CATEGORIA') as categoria,
+             coalesce(f.nome, ft.nome, 'NAO DEFINIDA') as forma,
+             cb.nome as conta, b.valor, b.juros, b.desconto
+      from cd_baixas_financeiras b
+      left join cd_contas_receber r on r.id = b.receber_id
+      left join cd_contas_pagar p on p.id = b.pagar_id
+      left join cd_categorias_financeiras c on c.id = coalesce(r.categoria_id, p.categoria_id)
+      left join cd_formas_pagamento f on f.id = b.forma_pagamento_id
+      left join cd_formas_pagamento ft on ft.id = coalesce(r.forma_pagamento_id, p.forma_pagamento_id)
+      join cd_contas_bancarias cb on cb.id = b.conta_id
+      where b.estornada_em is null and b.data between ${data.de}::date and ${data.ate}::date
+        and (${data.contaId} = 0 or b.conta_id = ${data.contaId})
+    `;
+    const somar = (chave) => {
+      const m = new Map();
+      for (const b of baixas) {
+        const k = `${b.tipo}|${b[chave]}`;
+        const a = m.get(k) ?? {
+          tipo: b.tipo,
+          nome: String(b[chave]),
+          valor: 0,
+          juros: 0,
+          desconto: 0,
+          qtd: 0,
+        };
+        a.valor += Number(b.valor);
+        a.juros += Number(b.juros);
+        a.desconto += Number(b.desconto);
+        a.qtd += 1;
+        m.set(k, a);
+      }
+      return [...m.values()]
+        .map((a) => ({
+          ...a,
+          valor: Math.round(a.valor * 100) / 100,
+          juros: Math.round(a.juros * 100) / 100,
+          desconto: Math.round(a.desconto * 100) / 100,
+        }))
+        .sort((a, b) => (a.tipo === b.tipo ? b.valor - a.valor : a.tipo === "receita" ? -1 : 1));
+    };
+    const receitas = baixas.filter((b) => b.tipo === "receita").reduce((t, b) => t + Number(b.valor), 0);
+    const despesas = baixas.filter((b) => b.tipo === "despesa").reduce((t, b) => t + Number(b.valor), 0);
+    // por conta: entradas e saídas do livro-caixa no período (transferências à parte) e saldo atual
+    const atual = await saldos(sql);
+    const contas = await sql`
+      select c.id, c.nome, c.ativo,
+             coalesce(sum(m.valor) filter (where m.tipo = 'entrada' and m.origem <> 'transferencia'), 0) as entradas,
+             coalesce(sum(m.valor) filter (where m.tipo = 'saida' and m.origem <> 'transferencia'), 0) as saidas,
+             coalesce(sum(case when m.tipo = 'entrada' then m.valor else -m.valor end)
+                        filter (where m.origem = 'transferencia'), 0) as transferencias
+      from cd_contas_bancarias c
+      left join cd_movimentos_financeiros m on m.conta_id = c.id and m.cancelado_em is null
+        and m.data between ${data.de}::date and ${data.ate}::date
+      where (${data.contaId} = 0 or c.id = ${data.contaId})
+      group by c.id order by c.padrao desc, c.nome
+    `;
+    // inadimplência: a receber vencido (em aberto) — e contas a pagar vencidas
+    const vencidosR = await sql`
+      select r.id, r.cliente_nome, r.cliente_doc, r.descricao, r.parcela, r.total_parcelas, r.vencimento::text as venc,
+             r.valor - r.valor_recebido as saldo, (${dia}::date - r.vencimento) as dias
+      from cd_contas_receber r
+      where r.status in ('aberto', 'parcial') and r.vencimento < ${dia}::date
+      order by r.vencimento, r.id
+    `;
+    const vencidosP = await sql`
+      select p.id, p.fornecedor_nome, p.descricao, p.documento, p.vencimento::text as venc,
+             p.valor - p.valor_pago as saldo, (${dia}::date - p.vencimento) as dias
+      from cd_contas_pagar p
+      where p.status in ('aberto', 'parcial') and p.vencimento < ${dia}::date
+      order by p.vencimento, p.id
+    `;
+    const porCliente = new Map();
+    for (const v of vencidosR) {
+      const k = v.cliente_nome || "SEM CLIENTE";
+      const a = porCliente.get(k) ?? {
+        cliente: k,
+        doc: String(v.cliente_doc ?? ""),
+        titulos: 0,
+        valor: 0,
+        maiorAtraso: 0,
+      };
+      a.titulos += 1;
+      a.valor = Math.round((a.valor + Number(v.saldo)) * 100) / 100;
+      a.maiorAtraso = Math.max(a.maiorAtraso, Number(v.dias));
+      porCliente.set(k, a);
+    }
+    return {
+      filtro: data,
+      hoje: dia,
+      resumo: {
+        receitas: Math.round(receitas * 100) / 100,
+        despesas: Math.round(despesas * 100) / 100,
+        resultado: Math.round((receitas - despesas) * 100) / 100,
+        inadimplencia: Math.round(vencidosR.reduce((t, v) => t + Number(v.saldo), 0) * 100) / 100,
+        pagarVencido: Math.round(vencidosP.reduce((t, v) => t + Number(v.saldo), 0) * 100) / 100,
+      },
+      porCategoria: somar("categoria"),
+      porForma: somar("forma"),
+      porConta: contas.map((c) => ({
+        nome: String(c.nome),
+        ativo: Boolean(c.ativo),
+        entradas: Number(c.entradas),
+        saidas: Number(c.saidas),
+        transferencias: Number(c.transferencias),
+        saldoAtual: atual.get(Number(c.id)) ?? 0,
+      })),
+      inadimplentes: [...porCliente.values()].sort((a, b) => b.valor - a.valor),
+      vencidosReceber: vencidosR.map((v) => ({
+        cliente: String(v.cliente_nome || "SEM CLIENTE"),
+        descricao: String(v.descricao ?? ""),
+        parcela: v.total_parcelas > 1 ? `${v.parcela}/${v.total_parcelas}` : "",
+        vencimento: String(v.venc),
+        dias: Number(v.dias),
+        saldo: Number(v.saldo),
+      })),
+      vencidosPagar: vencidosP.map((v) => ({
+        fornecedor: String(v.fornecedor_nome || "SEM FORNECEDOR"),
+        descricao: String(v.descricao ?? ""),
+        documento: String(v.documento ?? ""),
+        vencimento: String(v.venc),
+        dias: Number(v.dias),
+        saldo: Number(v.saldo),
+      })),
+    };
+  });

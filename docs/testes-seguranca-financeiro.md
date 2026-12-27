@@ -1,7 +1,29 @@
 # Testes de segurança — Módulo Financeiro e Integrações Bancárias
 
-Cada revisão do módulo registra aqui o que foi testado. Os testes chamam as server functions direto pela API
-(fora da tela), com o token de sessão de cada usuário.
+Relatório das revisões 67 a 72 (27/12/2026). Os testes chamam as server functions **direto pela API**
+(fora da tela), reaproveitando a requisição real e trocando só o token de sessão pelo do usuário testado.
+Usuários de teste: `vend1` e `vend4` (Vendedor + Almoxarifado), `vend3` (Financeiro), `vend2` (TI), `admin` (superadmin).
+
+## Resumo por item pedido
+
+| # | Requisito | Situação | Onde |
+|---|---|---|---|
+| 1 | Vendedor e Almoxarifado: **403** em todo endpoint do Financeiro e de Integrações | ✅ validado (matriz abaixo) | rev.72 |
+| 1 | Financeiro usa as contas, mas **403** em credenciais/Integrações | ✅ validado | rev.71/72 |
+| 1 | Front-end: telas fora do menu e "Sem acesso" pelo endereço | ✅ validado | rev.67–72 |
+| 2 | Credenciais e tokens **criptografados** no banco (AES-256-GCM) | ✅ conferido no banco e no backup | rev.71/72 |
+| 2 | Nunca em texto puro nas respostas (só `****1234`) | ✅ nenhuma resposta da API contém segredo | rev.71 |
+| 2 | Nunca nos logs do servidor | ✅ log varrido: 0 ocorrências | rev.71/72 |
+| 3 | Webhook sem token/assinatura válida: **401** | ✅ sem token, token errado e id de outra integração | rev.71 |
+| 3 | **Idempotência** (mesmo webhook 2x ou ao mesmo tempo) | ✅ 5 iguais simultâneos = 1 baixa, 1 movimento | rev.71 |
+| 4 | OFX: extensão, tamanho (5 MB), sem XXE/injeção | ✅ tela e API | rev.70 |
+| 4 | OFX: reimportação bloqueada (FITID) | ✅ | rev.70 |
+| 5 | Valores negativos/inválidos bloqueados | ✅ transferência, baixa, juros, duplicatas | rev.67–69 |
+| 5 | Baixa duplicada em título pago/cancelado bloqueada | ✅ | rev.68/69 |
+| 5 | Transações atômicas e travas (`for update`) ao mexer em saldo | ✅ conferido no código; saldo é sempre calculado | rev.67–71 |
+| 5 | Consultas parametrizadas (sem SQL injection) | ✅ teste com `'); drop table ...` + revisão do código | rev.67/72 |
+
+Detalhes de cada revisão abaixo.
 
 ## rev.67 — Contas e Caixas, transferências, formas de pagamento, categorias
 
@@ -88,3 +110,38 @@ a conexão é recusada.
 | Pix de cobrança desconhecida | 200, ignorado, nada baixado |
 | Segunda cobrança para o mesmo título | recusado: "Este título já tem cobrança emitida no banco." |
 | Registrar webhook com o sistema em IP interno/HTTP | botão desabilitado e servidor recusa, com o motivo |
+
+## rev.72 — Relatórios Financeiros e bateria final
+
+### Matriz de acesso pela API (status HTTP)
+
+| Endpoint | admin | vend1 (Vendedor+Almox.) | vend4 (Vendedor+Almox.) | vend3 (Financeiro) | vend2 (TI) |
+|---|---|---|---|---|---|
+| listContas | 200 | **403** | **403** | 200 | **403** |
+| listTransferencias | 200 | **403** | **403** | 200 | **403** |
+| listCategorias | 200 | **403** | **403** | 200 | **403** |
+| listReceber | 200 | **403** | **403** | 200 | **403** |
+| listPagar | 200 | **403** | **403** | 200 | **403** |
+| baixarPagar | 200 | **403** | **403** | 200 | **403** |
+| fluxoCaixa | 200 | **403** | **403** | 200 | **403** |
+| lerExtratoOfx | 200 | **403** | **403** | 200 | **403** |
+| relatorioFinanceiro | 200 | **403** | **403** | 200 | **403** |
+| listIntegracoes | 200 | **403** | **403** | **403** | 200 |
+| testarIntegracao | 200 | **403** | **403** | **403** | 200 |
+
+(`baixarReceber`, `transferir` e as demais ações foram testadas nas revisões 67–71 com o mesmo resultado.)
+
+### Outros itens
+
+| Teste | Resultado |
+|---|---|
+| Backup portável com as tabelas novas | gerado e restaurado; contagens idênticas em 12 tabelas do Financeiro; registro criado depois do backup sumiu |
+| Backup contém segredo em texto? | não (credenciais seguem criptografadas dentro do backup) |
+| Revisão de SQL | todas as consultas usam parâmetros (`$1`, tagged template). Os únicos nomes montados no texto (`cd_contas_receber`/`cd_contas_pagar`) vêm de uma lista fixa, com checagem explícita |
+| `console.*` no código novo | nenhum; erros do webhook não gravam o corpo recebido |
+| Log do servidor após todos os testes | 0 ocorrências de Client Secret, chave privada, token OAuth ou token do webhook |
+| Relatório financeiro | receitas, despesas e resultado pelas baixas; por categoria, por forma, por conta (transferências à parte) e inadimplência; imprimir e CSV |
+
+### Pendente fora do ambiente de teste
+- Teste com o **sandbox real do Banco Inter** (precisa das credenciais da aplicação no Internet Banking PJ).
+- Webhook em produção exige endereço **HTTPS público** (domínio apontando para o IP fixo, porta 443).
