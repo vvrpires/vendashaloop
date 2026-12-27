@@ -49,3 +49,19 @@ Cada revisão do módulo registra aqui o que foi testado. Os testes chamam as se
 | Estornar o pagamento e depois a NF-e | títulos da nota ficam "cancelado" com o motivo do estorno |
 | Título da NF-e | só é cancelado pelo estorno da nota; valor e fornecedor não mudam no Financeiro |
 | Despesa fixa 12 meses; cancelar o mês 3 "e os próximos" | 10 cancelados, 2 ficam em aberto |
+
+## rev.70 — Fluxo de Caixa e conciliação OFX
+
+| Teste | Resultado |
+|---|---|
+| Vendedor (vend1) e Vendedor+Almoxarifado (vend4) chamam `fluxoCaixa` e `lerExtratoOfx` | **403** |
+| Financeiro (vend3) | 200 (permitido) |
+| OFX com `<!DOCTYPE>`/`<!ENTITY SYSTEM "file:///etc/passwd">` (tela e API) | recusado: "Extrato com DOCTYPE/ENTITY não é aceito." O leitor não usa parser XML (lê só as etiquetas conhecidas, sem entidades) |
+| Arquivo `.txt` (tela e API) | recusado: "Envie um arquivo com extensão .ofx." |
+| Arquivo maior que 5 MB (tela e API) | recusado: "O arquivo passa de 5 MB." |
+| Lançamento sem FITID/data/valor; FITID repetido no mesmo arquivo | ignorados (contados como "sem dados válidos") |
+| Reimportar o mesmo extrato | todos aparecem como "Já importado"; botão Conciliar fica desabilitado |
+| Reenviar a conciliação pela API | recusado: "O lançamento ... já foi importado antes." (FITID único por conta em `cd_ofx_transacoes` e no livro-caixa) |
+| Valores e datas da conciliação | lidos de novo do arquivo no servidor; a tela só manda a decisão (baixar/lançar/ignorar) |
+| Conciliação | tudo numa transação: se um lançamento falha, nada é gravado |
+| Sugestão de título | mesmo valor do saldo, vencimento até 5 dias; dois créditos iguais recebem títulos diferentes |

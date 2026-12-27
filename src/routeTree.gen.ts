@@ -29,6 +29,7 @@ import { Route as AppEntradaNfeRouteImport } from './routes/_app/entrada-nfe'
 import { Route as AppEquipeRouteImport } from './routes/_app/equipe'
 import { Route as AppEstoqueRouteImport } from './routes/_app/estoque'
 import { Route as AppEstoqueUsuarioRouteImport } from './routes/_app/estoque-usuario'
+import { Route as AppFluxoCaixaRouteImport } from './routes/_app/fluxo-caixa'
 import { Route as AppGruposUsuariosRouteImport } from './routes/_app/grupos-usuarios'
 import { Route as AppLocaisEstoqueRouteImport } from './routes/_app/locais-estoque'
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
@@ -141,6 +142,11 @@ const AppEstoqueUsuarioRoute = AppEstoqueUsuarioRouteImport.update({
   path: '/estoque-usuario',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppFluxoCaixaRoute = AppFluxoCaixaRouteImport.update({
+  id: '/fluxo-caixa',
+  path: '/fluxo-caixa',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppGruposUsuariosRoute = AppGruposUsuariosRouteImport.update({
   id: '/grupos-usuarios',
   path: '/grupos-usuarios',
@@ -222,6 +228,7 @@ export interface FileRoutesByFullPath {
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
   '/estoque-usuario': typeof AppEstoqueUsuarioRoute
+  '/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
@@ -255,6 +262,7 @@ export interface FileRoutesByTo {
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
   '/estoque-usuario': typeof AppEstoqueUsuarioRoute
+  '/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
@@ -290,6 +298,7 @@ export interface FileRoutesById {
   '/_app/equipe': typeof AppEquipeRoute
   '/_app/estoque': typeof AppEstoqueRoute
   '/_app/estoque-usuario': typeof AppEstoqueUsuarioRoute
+  '/_app/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/_app/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/_app/locais-estoque': typeof AppLocaisEstoqueRoute
   '/_app/orcamentos': typeof AppOrcamentosRoute
@@ -325,6 +334,7 @@ export interface FileRouteTypes {
     | '/equipe'
     | '/estoque'
     | '/estoque-usuario'
+    | '/fluxo-caixa'
     | '/grupos-usuarios'
     | '/locais-estoque'
     | '/orcamentos'
@@ -358,6 +368,7 @@ export interface FileRouteTypes {
     | '/equipe'
     | '/estoque'
     | '/estoque-usuario'
+    | '/fluxo-caixa'
     | '/grupos-usuarios'
     | '/locais-estoque'
     | '/orcamentos'
@@ -392,6 +403,7 @@ export interface FileRouteTypes {
     | '/_app/equipe'
     | '/_app/estoque'
     | '/_app/estoque-usuario'
+    | '/_app/fluxo-caixa'
     | '/_app/grupos-usuarios'
     | '/_app/locais-estoque'
     | '/_app/orcamentos'
@@ -556,6 +568,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEstoqueUsuarioRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/fluxo-caixa': {
+      id: '/_app/fluxo-caixa'
+      path: '/fluxo-caixa'
+      fullPath: '/fluxo-caixa'
+      preLoaderRoute: typeof AppFluxoCaixaRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/grupos-usuarios': {
       id: '/_app/grupos-usuarios'
       path: '/grupos-usuarios'
@@ -661,6 +680,7 @@ interface AppRouteRouteChildren {
   AppEquipeRoute: typeof AppEquipeRoute
   AppEstoqueRoute: typeof AppEstoqueRoute
   AppEstoqueUsuarioRoute: typeof AppEstoqueUsuarioRoute
+  AppFluxoCaixaRoute: typeof AppFluxoCaixaRoute
   AppGruposUsuariosRoute: typeof AppGruposUsuariosRoute
   AppLocaisEstoqueRoute: typeof AppLocaisEstoqueRoute
   AppOrcamentosRoute: typeof AppOrcamentosRoute
@@ -691,6 +711,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppEquipeRoute: AppEquipeRoute,
   AppEstoqueRoute: AppEstoqueRoute,
   AppEstoqueUsuarioRoute: AppEstoqueUsuarioRoute,
+  AppFluxoCaixaRoute: AppFluxoCaixaRoute,
   AppGruposUsuariosRoute: AppGruposUsuariosRoute,
   AppLocaisEstoqueRoute: AppLocaisEstoqueRoute,
   AppOrcamentosRoute: AppOrcamentosRoute,

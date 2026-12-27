@@ -86,6 +86,13 @@ export const MATRIZ: LinhaPermissao[] = [
     ],
   },
   {
+    tela: "tl_fluxo_caixa",
+    nome: "Fluxo de Caixa",
+    modulo: "Financeiro",
+    acoes: { ver: "fluxo_caixa" },
+    extras: [{ id: "fluxo_conciliar", nome: "Importar e conciliar extrato OFX" }],
+  },
+  {
     tela: "tl_contas_bancarias",
     nome: "Contas e Caixas",
     modulo: "Financeiro",

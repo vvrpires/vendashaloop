@@ -110,6 +110,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_fluxo_caixa",
+    name: "Fluxo de Caixa",
+    menu: "Fluxo de Caixa",
+    route: "/fluxo-caixa",
+    modulo: "financeiro",
+    perm: "fluxo_caixa",
+    icone: "fluxo",
+    menuLateral: true,
+  },
+  {
     code: "tl_contas_bancarias",
     name: "Contas e Caixas",
     menu: "Contas e Caixas",

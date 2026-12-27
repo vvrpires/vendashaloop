@@ -932,3 +932,322 @@ export const estornarBaixaPagar = createServerFn({ method: "POST" })
       return estornarBaixa(sql, data.id, who.userId);
     });
   });
+
+// ---------------------------------------------------------------------------
+// rev.70: Fluxo de Caixa (tl_fluxo_caixa) e conciliação OFX
+// ---------------------------------------------------------------------------
+export const fluxoCaixa = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const dia = hoje();
+    const de = dataValida(row.de) ? String(row.de) : dia.slice(0, 8) + "01";
+    const ate = dataValida(row.ate) ? String(row.ate) : dia;
+    if (ate < de) throw new Error("A data final é anterior à inicial.");
+    return {
+      de,
+      ate,
+      contaId: Number(row.contaId) || 0,
+      modo: row.modo === "previsto" ? "previsto" : "realizado",
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "fluxo_caixa");
+    const { tem } = await import("@/lib/acesso.server");
+    const sql = await getSql();
+    const atual = await saldos(sql);
+    const contas =
+      await sql`select id, nome, tipo, padrao, ativo from cd_contas_bancarias order by padrao desc, nome`;
+    // saldo no começo do período: inicial + movimentos antes de "de"
+    const anteriores = await sql`
+      select c.id, c.saldo_inicial + coalesce(sum(case when m.tipo = 'entrada' then m.valor else -m.valor end)
+               filter (where m.cancelado_em is null and m.data < ${data.de}::date), 0) as saldo
+      from cd_contas_bancarias c left join cd_movimentos_financeiros m on m.conta_id = c.id
+      where (${data.contaId} = 0 or c.id = ${data.contaId}) and (${data.contaId} <> 0 or c.ativo)
+      group by c.id
+    `;
+    const saldoAnterior = Math.round(anteriores.reduce((t, r) => t + Number(r.saldo), 0) * 100) / 100;
+    const movs = await sql`
+      select m.id, m.data::text as dia, m.tipo, m.valor, m.origem, m.descricao, c.nome as conta,
+             coalesce(cr.nome, cp.nome, '') as categoria,
+             coalesce(r.cliente_nome, p.fornecedor_nome, '') as pessoa
+      from cd_movimentos_financeiros m
+      join cd_contas_bancarias c on c.id = m.conta_id
+      left join cd_contas_receber r on r.id = m.receber_id
+      left join cd_contas_pagar p on p.id = m.pagar_id
+      left join cd_categorias_financeiras cr on cr.id = r.categoria_id
+      left join cd_categorias_financeiras cp on cp.id = p.categoria_id
+      where m.cancelado_em is null and m.data between ${data.de}::date and ${data.ate}::date
+        and (${data.contaId} = 0 or m.conta_id = ${data.contaId}) and (${data.contaId} <> 0 or c.ativo)
+      order by m.data, m.id
+    `;
+    let linhas = movs.map((m) => ({
+      data: String(m.dia),
+      tipo: m.tipo === "entrada" ? "entrada" : "saida",
+      valor: Number(m.valor),
+      descricao: String(m.descricao ?? ""),
+      pessoa: String(m.pessoa ?? ""),
+      categoria: m.origem === "transferencia" ? "TRANSFERENCIA" : String(m.categoria ?? ""),
+      conta: String(m.conta),
+      origem: String(m.origem),
+      previsto: false,
+    }));
+    if (data.modo === "previsto") {
+      // títulos em aberto que vencem no período (o saldo restante de cada um)
+      const pend = await sql`
+        select 'entrada' as tipo, r.vencimento::text as dia, r.valor - r.valor_recebido as saldo, r.descricao,
+               r.cliente_nome as pessoa, coalesce(c.nome, '') as categoria
+        from cd_contas_receber r left join cd_categorias_financeiras c on c.id = r.categoria_id
+        where r.status in ('aberto', 'parcial') and r.vencimento between ${data.de}::date and ${data.ate}::date
+        union all
+        select 'saida', p.vencimento::text, p.valor - p.valor_pago, p.descricao, p.fornecedor_nome, coalesce(c.nome, '')
+        from cd_contas_pagar p left join cd_categorias_financeiras c on c.id = p.categoria_id
+        where p.status in ('aberto', 'parcial') and p.vencimento between ${data.de}::date and ${data.ate}::date
+      `;
+      linhas = linhas
+        .concat(
+          pend.map((p) => ({
+            data: String(p.dia),
+            tipo: p.tipo,
+            valor: Number(p.saldo),
+            descricao: String(p.descricao ?? ""),
+            pessoa: String(p.pessoa ?? ""),
+            categoria: String(p.categoria ?? ""),
+            conta: "",
+            origem: "previsto",
+            previsto: true,
+          })),
+        )
+        .sort((a, b) =>
+          a.data < b.data ? -1 : a.data > b.data ? 1 : Number(a.previsto) - Number(b.previsto),
+        );
+    }
+    let saldo = saldoAnterior;
+    const extrato = linhas.map((l) => {
+      saldo = Math.round((saldo + (l.tipo === "entrada" ? l.valor : -l.valor)) * 100) / 100;
+      return { ...l, saldo };
+    });
+    const entradas = linhas.filter((l) => l.tipo === "entrada").reduce((t, l) => t + l.valor, 0);
+    const saidas = linhas.filter((l) => l.tipo === "saida").reduce((t, l) => t + l.valor, 0);
+    const atraso = (
+      await sql`
+      select (select coalesce(sum(valor - valor_recebido), 0) from cd_contas_receber
+                where status in ('aberto', 'parcial') and vencimento < ${hoje()}::date) as receber,
+             (select coalesce(sum(valor - valor_pago), 0) from cd_contas_pagar
+                where status in ('aberto', 'parcial') and vencimento < ${hoje()}::date) as pagar`
+    )[0];
+    return {
+      filtro: data,
+      podeConciliar: tem(who, "fluxo_conciliar"),
+      contas: contas.map((c) => ({
+        id: Number(c.id),
+        nome: String(c.nome),
+        tipo: String(c.tipo),
+        padrao: Boolean(c.padrao),
+        ativo: Boolean(c.ativo),
+        saldo: atual.get(Number(c.id)) ?? 0,
+      })),
+      saldoAnterior,
+      entradas: Math.round(entradas * 100) / 100,
+      saidas: Math.round(saidas * 100) / 100,
+      saldoFinal: saldo,
+      atrasados: { receber: Number(atraso.receber), pagar: Number(atraso.pagar) },
+      extrato,
+    };
+  });
+
+function lerArquivoOfx(input) {
+  const row = input ?? {};
+  const nome = clip(row.nome, 120);
+  const conteudo = String(row.conteudo ?? "");
+  if (conteudo.length > 5 * 1024 * 1024 + 1024) throw new Error("O arquivo passa de 5 MB.");
+  return { contaId: Number(row.contaId) || 0, nome, conteudo };
+}
+
+export const lerExtratoOfx = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(lerArquivoOfx)
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, "fluxo_conciliar");
+    const { lerOfx } = await import("@/lib/ofx.server");
+    const ofx = lerOfx(data.nome, data.conteudo);
+    const sql = await getSql();
+    const conta = (await sql`select id, nome, ativo from cd_contas_bancarias where id = ${data.contaId}`)[0];
+    if (!conta?.ativo) throw new Error("Escolha a conta ativa deste extrato.");
+    const fitids = ofx.transacoes.map((t) => t.fitid);
+    const ja = new Set(
+      (
+        await sql`select fitid from cd_ofx_transacoes where conta_id = ${conta.id} and fitid = any(${fitids}::text[])
+                  union select fitid from cd_movimentos_financeiros
+                  where conta_id = ${conta.id} and cancelado_em is null and fitid = any(${fitids}::text[])`
+      ).map((r) => String(r.fitid)),
+    );
+    const abertosR = await sql`
+      select id, vencimento::text as venc, valor - valor_recebido as saldo, descricao, cliente_nome as pessoa
+      from cd_contas_receber where status in ('aberto', 'parcial')`;
+    const abertosP = await sql`
+      select id, vencimento::text as venc, valor - valor_pago as saldo, descricao, fornecedor_nome as pessoa
+      from cd_contas_pagar where status in ('aberto', 'parcial')`;
+    const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+    const usados = new Set<string>();
+    const itens = ofx.transacoes.map((t) => {
+      if (ja.has(t.fitid)) return { ...t, importada: true, candidatos: [], acao: "ignorar", tituloId: 0 };
+      const base = t.valor > 0 ? abertosR : abertosP;
+      const tipoTitulo = t.valor > 0 ? "receber" : "pagar";
+      const candidatos = base
+        .filter((b) => Math.round(Number(b.saldo) * 100) === Math.round(Math.abs(t.valor) * 100))
+        .map((b) => ({
+          id: Number(b.id),
+          tipo: tipoTitulo,
+          vencimento: String(b.venc),
+          descricao: String(b.descricao ?? ""),
+          pessoa: String(b.pessoa ?? ""),
+          valor: Number(b.saldo),
+          dias: Math.round(dias(String(b.venc), t.data)),
+        }))
+        .sort((a, b) => a.dias - b.dias)
+        .slice(0, 5);
+      // sugere o mais próximo (até 5 dias) que ainda não foi sugerido para outra transação
+      const sugerido = candidatos.find((c) => c.dias <= 5 && !usados.has(`${c.tipo}${c.id}`));
+      if (sugerido) usados.add(`${sugerido.tipo}${sugerido.id}`);
+      return {
+        ...t,
+        importada: false,
+        candidatos,
+        acao: sugerido ? "baixar" : "lancar",
+        tituloId: sugerido?.id ?? 0,
+      };
+    });
+    return {
+      conta: String(conta.nome),
+      banco: ofx.banco,
+      contaExtrato: ofx.conta,
+      inicio: ofx.inicio,
+      fim: ofx.fim,
+      recusadas: ofx.recusadas,
+      itens,
+    };
+  });
+
+export const conciliarOfx = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const base = lerArquivoOfx(input);
+    const decisoes = (Array.isArray(input?.decisoes) ? input.decisoes : []).slice(0, 5000).map((d) => ({
+      fitid: clip(d?.fitid, 80),
+      acao: ["baixar", "lancar", "ignorar"].includes(d?.acao) ? d.acao : "",
+      tituloId: Number(d?.tituloId) || 0,
+      categoriaId: Number(d?.categoriaId) || 0,
+    }));
+    return { ...base, decisoes };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "fluxo_conciliar");
+    const { lerOfx } = await import("@/lib/ofx.server");
+    const { baixarTitulo } = await import("@/lib/titulos.server");
+    // os valores e datas vêm do arquivo, nunca da tela
+    const ofx = lerOfx(data.nome, data.conteudo);
+    const porFitid = new Map(ofx.transacoes.map((t) => [t.fitid, t]));
+    return emTransacao(async (sql) => {
+      const conta = (
+        await sql`select id, ativo from cd_contas_bancarias where id = ${data.contaId} for update`
+      )[0];
+      if (!conta?.ativo) throw new Error("Escolha a conta ativa deste extrato.");
+      const imp = (
+        await sql`
+        insert into cd_ofx_importacoes (conta_id, arquivo, banco, conta_extrato, inicio, fim, transacoes, usuario_id)
+        values (${conta.id}, ${data.nome}, ${ofx.banco}, ${ofx.conta}, ${ofx.inicio || null}, ${ofx.fim || null},
+                ${ofx.transacoes.length}, ${who.userId})
+        returning id`
+      )[0];
+      const cont = { baixado: 0, lancado: 0, ignorado: 0 };
+      for (const d of data.decisoes) {
+        const t = porFitid.get(d.fitid);
+        if (!t || !d.acao) continue;
+        const rotulo = `${t.data.split("-").reverse().join("/")} ${t.descricao || ""} (${t.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })})`;
+        // registra o FITID primeiro: se já foi importado (outra aba, outro usuário), para tudo
+        const reg = await sql`
+          insert into cd_ofx_transacoes (importacao_id, conta_id, fitid, data, valor, descricao, acao)
+          values (${imp.id}, ${conta.id}, ${t.fitid}, ${t.data}, ${t.valor}, ${t.descricao},
+                  ${d.acao === "baixar" ? "baixado" : d.acao === "lancar" ? "lancado" : "ignorado"})
+          on conflict (conta_id, fitid) do nothing returning id`;
+        if (!reg[0])
+          throw new Error(`O lançamento ${rotulo} já foi importado antes. Leia o extrato de novo.`);
+        if (d.acao === "ignorar") {
+          cont.ignorado += 1;
+          continue;
+        }
+        const tipo = t.valor > 0 ? "receber" : "pagar";
+        let tituloId = d.tituloId;
+        if (d.acao === "lancar") {
+          const tipoCat = tipo === "receber" ? "receita" : "despesa";
+          if (d.categoriaId) {
+            const c = (await sql`select tipo from cd_categorias_financeiras where id = ${d.categoriaId}`)[0];
+            if (c?.tipo !== tipoCat) throw new Error(`${rotulo}: escolha uma categoria de ${tipoCat}.`);
+          }
+          const desc = t.descricao || "LANCAMENTO DO EXTRATO";
+          const novo =
+            tipo === "receber"
+              ? await sql`insert into cd_contas_receber (descricao, categoria_id, vencimento, emissao, valor, origem, usuario_id)
+                          values (${desc}, ${d.categoriaId || null}, ${t.data}, ${t.data}, ${Math.abs(t.valor)}, 'manual', ${who.userId})
+                          returning id`
+              : await sql`insert into cd_contas_pagar (descricao, documento, categoria_id, vencimento, emissao, valor, origem, usuario_id)
+                          values (${desc}, ${t.documento}, ${d.categoriaId || null}, ${t.data}, ${t.data}, ${Math.abs(t.valor)}, 'manual', ${who.userId})
+                          returning id`;
+          tituloId = Number(novo[0].id);
+        }
+        if (!tituloId) throw new Error(`${rotulo}: escolha o título para dar baixa.`);
+        try {
+          await baixarTitulo(sql, tipo, {
+            id: tituloId,
+            data: t.data,
+            valor: Math.abs(t.valor),
+            juros: 0,
+            desconto: 0,
+            contaId: conta.id,
+            formaId: null,
+            usuarioId: who.userId,
+            origem: "ofx",
+            origemMovimento: "ofx",
+            fitid: t.fitid,
+          });
+        } catch (err) {
+          throw new Error(`${rotulo}: ${err instanceof Error ? err.message : "não foi possível dar baixa"}`);
+        }
+        const mov = (
+          await sql`select id from cd_movimentos_financeiros where conta_id = ${conta.id} and fitid = ${t.fitid} and cancelado_em is null`
+        )[0];
+        await sql`update cd_ofx_transacoes set movimento_id = ${mov?.id ?? null} where id = ${reg[0].id}`;
+        if (d.acao === "baixar") cont.baixado += 1;
+        else cont.lancado += 1;
+      }
+      await sql`update cd_ofx_importacoes set baixadas = ${cont.baixado}, lancadas = ${cont.lancado}, ignoradas = ${cont.ignorado}
+                where id = ${imp.id}`;
+      return { ok: true, ...cont };
+    });
+  });
+
+export const listImportacoesOfx = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await acesso(context.userId, "fluxo_caixa");
+    const sql = await getSql();
+    const rows = await sql`
+      select i.*, c.nome as conta, coalesce(u.name, '') as usuario
+      from cd_ofx_importacoes i join cd_contas_bancarias c on c.id = i.conta_id
+      left join cd_usuarios u on u.user_id::text = i.usuario_id
+      order by i.id desc limit 50`;
+    return rows.map((i) => ({
+      id: Number(i.id),
+      conta: String(i.conta),
+      arquivo: String(i.arquivo),
+      inicio: i.inicio ? String(i.inicio).slice(0, 10) : "",
+      fim: i.fim ? String(i.fim).slice(0, 10) : "",
+      transacoes: Number(i.transacoes),
+      baixadas: Number(i.baixadas),
+      lancadas: Number(i.lancadas),
+      ignoradas: Number(i.ignoradas),
+      usuario: String(i.usuario),
+      em: new Date(i.created_at).toISOString(),
+    }));
+  });
