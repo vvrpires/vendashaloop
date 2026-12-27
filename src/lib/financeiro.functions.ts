@@ -59,8 +59,10 @@ export const listContas = createServerFn({ method: "GET" })
       select c.*,
              (select count(*)::int from cd_movimentos_financeiros m where m.conta_id = c.id) as movimentos,
              (select coalesce(string_agg(f.nome, ', ' order by f.ordem), '') from cd_formas_pagamento f
-                where f.conta_id = c.id and f.ativo) as formas
+                where f.conta_id = c.id and f.ativo) as formas,
+             i.nome as integracao_nome, i.ativo as integracao_ativa
       from cd_contas_bancarias c
+      left join cd_integracoes_bancarias i on i.id = c.integracao_id
       order by c.padrao desc, c.ativo desc, c.nome
     `;
     return {
@@ -82,7 +84,10 @@ export const listContas = createServerFn({ method: "GET" })
         dataReferencia: String(c.data_referencia).slice(0, 10),
         padrao: Boolean(c.padrao),
         ativo: Boolean(c.ativo),
-        integracao: "Manual / OFX",
+        integracaoId: c.integracao_id ? Number(c.integracao_id) : null,
+        integracao: c.integracao_nome
+          ? `${c.integracao_nome}${c.integracao_ativa ? "" : " (inativa)"}`
+          : "Manual / OFX",
         saldo: saldo.get(Number(c.id)) ?? 0,
         movimentos: Number(c.movimentos),
         formas: String(c.formas ?? ""),
@@ -109,10 +114,20 @@ export const saveConta = createServerFn({ method: "POST" })
       dataReferencia: String(row.dataReferencia),
       padrao: row.padrao === true,
       ativo: row.ativo !== false,
+      integracaoId: Number(row.integracaoId) || null,
     };
   })
   .handler(async ({ context, data }) => {
     await acesso(context.userId, data.id ? "contas_bancarias_editar" : "contas_bancarias_criar");
+    // rev.71: o Financeiro só escolhe uma integração já configurada pela TI
+    if (data.integracaoId) {
+      const sql0 = await getSql();
+      const i = (
+        await sql0`select ativo, provedor from cd_integracoes_bancarias where id = ${data.integracaoId}`
+      )[0];
+      if (!i?.ativo) throw new Error("Escolha uma integração bancária ativa (configurada em Gestão de TI).");
+      if (data.tipo === "caixa") throw new Error("Caixa físico não tem integração bancária.");
+    }
     if (data.padrao && !data.ativo) throw new Error("A conta padrão precisa estar ativa.");
     return emTransacao(async (sql) => {
       const igual =
@@ -128,7 +143,8 @@ export const saveConta = createServerFn({ method: "POST" })
         await sql`
           update cd_contas_bancarias set nome = ${data.nome}, tipo = ${data.tipo}, banco = ${data.banco},
             agencia = ${data.agencia}, numero = ${data.numero}, saldo_inicial = ${data.saldoInicial},
-            data_referencia = ${data.dataReferencia}, padrao = ${data.padrao}, ativo = ${data.ativo}
+            data_referencia = ${data.dataReferencia}, padrao = ${data.padrao}, ativo = ${data.ativo},
+            integracao_id = ${data.integracaoId}
           where id = ${id}
         `;
         if (!data.ativo) await sql`update cd_formas_pagamento set conta_id = null where conta_id = ${id}`;
@@ -139,9 +155,10 @@ export const saveConta = createServerFn({ method: "POST" })
         id = Number(
           (
             await sql`
-            insert into cd_contas_bancarias (nome, tipo, banco, agencia, numero, saldo_inicial, data_referencia, padrao, ativo)
+            insert into cd_contas_bancarias (nome, tipo, banco, agencia, numero, saldo_inicial, data_referencia, padrao, ativo,
+              integracao_id)
             values (${data.nome}, ${data.tipo}, ${data.banco}, ${data.agencia}, ${data.numero}, ${data.saldoInicial},
-                    ${data.dataReferencia}, ${padrao}, ${data.ativo || padrao})
+                    ${data.dataReferencia}, ${padrao}, ${data.ativo || padrao}, ${data.integracaoId})
             returning id
           `
           )[0].id,
@@ -435,6 +452,7 @@ export const listReceber = createServerFn({ method: "GET" })
         excluir: tem(who, "contas_receber_excluir"),
         baixar: tem(who, "contas_receber_baixar"),
         estornar: tem(who, "contas_receber_estornar"),
+        cobrar: tem(who, "contas_receber_cobrar"),
       },
       resumo: {
         aReceber: Number(resumo.a_receber),

@@ -65,3 +65,26 @@ Cada revisão do módulo registra aqui o que foi testado. Os testes chamam as se
 | Valores e datas da conciliação | lidos de novo do arquivo no servidor; a tela só manda a decisão (baixar/lançar/ignorar) |
 | Conciliação | tudo numa transação: se um lançamento falha, nada é gravado |
 | Sugestão de título | mesmo valor do saldo, vencimento até 5 dias; dois créditos iguais recebem títulos diferentes |
+
+## rev.71 — Integrações Bancárias (Gestão de TI) e webhook
+
+Testado contra um servidor que imita a API do Banco Inter (sandbox) com mTLS: sem certificado de cliente válido,
+a conexão é recusada.
+
+| Teste | Resultado |
+|---|---|
+| Financeiro (vend3), Vendedor (vend1), Vendedor+Almoxarifado (vend4) chamam `listIntegracoes` | **403**; a tela não aparece no menu |
+| Financeiro usa a integração na conta | só vê nome, provedor e recursos (`opcoesIntegracao`), nunca credenciais |
+| Respostas da API depois de criar, editar, testar e ativar | nenhuma contém Client ID/Secret, certificado ou chave; só `****1234` e "arquivo enviado" |
+| Editar integração | segredos em branco mantêm o salvo; o campo mostra só `****0000 (deixe em branco para manter)` |
+| Banco de dados | credenciais em JSON criptografado (AES-256-GCM, `v1:...`); token do webhook criptografado + hash SHA-256 |
+| Log do servidor | nenhuma ocorrência do Client Secret, da chave privada, do token OAuth ou do token do webhook |
+| Ativar sem teste, ou com teste anterior à última alteração | botão desabilitado e servidor recusa ("Teste a conexão antes de ativar") |
+| Teste com segredo errado | "O Inter recusou as credenciais" (sem ecoar o segredo) |
+| Webhook sem token / token errado / id de outra integração | **401** (mesma resposta, não revela quais ids existem; comparação em tempo constante) |
+| Webhook GET, JSON inválido, corpo > 256 KB | 405 / 400 / 413 |
+| Webhook válido (pago R$ 252,50 para saldo R$ 250,00) | título pago, R$ 2,50 como juros, cobrança "paga", 1 movimento |
+| Mesmo webhook de novo; 5 webhooks iguais ao mesmo tempo | só 1 baixa e 1 movimento; os outros respondem "repetidos" (evento único por integração + índice único do evento no livro-caixa) |
+| Pix de cobrança desconhecida | 200, ignorado, nada baixado |
+| Segunda cobrança para o mesmo título | recusado: "Este título já tem cobrança emitida no banco." |
+| Registrar webhook com o sistema em IP interno/HTTP | botão desabilitado e servidor recusa, com o motivo |

@@ -225,6 +225,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_integracoes_bancarias",
+    name: "Integrações Bancárias",
+    menu: "Integrações Bancárias",
+    route: "/integracoes-bancarias",
+    modulo: "ti",
+    perm: "integracoes_bancarias",
+    icone: "banco",
+    menuLateral: true,
+  },
+  {
     code: "tl_rel_ti",
     name: "Relatórios de TI",
     menu: "Relatórios de TI",

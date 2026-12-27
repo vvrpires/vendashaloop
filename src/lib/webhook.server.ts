@@ -1,0 +1,93 @@
+// rev.71: recebimento de webhook dos bancos. Confere o token (401 sem token válido),
+// grava cada evento uma vez (idempotência) e dá baixa no título na conta ligada à integração.
+import { emTransacao, getSql } from "@/lib/db";
+
+export const LIMITE_WEBHOOK = 256 * 1024;
+
+export async function receberWebhook(id: number, token: string, corpoTexto: string) {
+  const { tokenConfere } = await import("@/lib/segredos.server");
+  const { adaptador } = await import("@/lib/bancos/index.server");
+  const { baixarTitulo } = await import("@/lib/titulos.server");
+  const sql = await getSql();
+  const integ = (
+    await sql`select id, provedor, ativo, webhook_token_hash from cd_integracoes_bancarias where id = ${id}`
+  )[0];
+  // mesma resposta para integração inexistente e token errado (não revela quais ids existem)
+  if (!integ || !tokenConfere(token, integ.webhook_token_hash))
+    return { status: 401, corpo: { erro: "não autorizado" } };
+  if (!integ.ativo) return { status: 409, corpo: { erro: "integração inativa" } };
+  let corpo;
+  try {
+    corpo = JSON.parse(corpoTexto);
+  } catch {
+    return { status: 400, corpo: { erro: "JSON inválido" } };
+  }
+  const a = adaptador(integ.provedor);
+  if (!a.processarWebhook) return { status: 400, corpo: { erro: "provedor sem webhook" } };
+  const eventos = a.processarWebhook(corpo);
+  const resultado = { recebidos: eventos.length, baixados: 0, repetidos: 0, ignorados: 0 };
+  for (const ev of eventos) {
+    await emTransacao(async (tx) => {
+      const novo = await tx`
+        insert into cd_webhook_eventos (integracao_id, evento_id) values (${integ.id}, ${ev.eventoId})
+        on conflict (integracao_id, evento_id) do nothing returning id`;
+      if (!novo[0]) {
+        resultado.repetidos += 1;
+        return;
+      }
+      const marcar = (r) => tx`update cd_webhook_eventos set resultado = ${r} where id = ${novo[0].id}`;
+      const cob = (
+        await tx`select * from cd_cobrancas_bancarias where integracao_id = ${integ.id} and externo_id = ${ev.externoId} for update`
+      )[0];
+      if (!cob) {
+        resultado.ignorados += 1;
+        return marcar("cobrança não encontrada");
+      }
+      if (ev.situacao === "cancelado") {
+        await tx`update cd_cobrancas_bancarias set situacao = 'cancelada' where id = ${cob.id}`;
+        resultado.ignorados += 1;
+        return marcar("cancelada no banco");
+      }
+      if (ev.situacao !== "pago" || !(ev.valor > 0)) {
+        resultado.ignorados += 1;
+        return marcar(`situação ${ev.situacao}`);
+      }
+      const t = (
+        await tx`select valor, valor_recebido, status from cd_contas_receber where id = ${cob.receber_id} for update`
+      )[0];
+      if (!t || !["aberto", "parcial"].includes(t.status)) {
+        await tx`update cd_cobrancas_bancarias set situacao = 'paga' where id = ${cob.id}`;
+        resultado.ignorados += 1;
+        return marcar("título já quitado ou cancelado");
+      }
+      const conta = (
+        await tx`select id from cd_contas_bancarias where integracao_id = ${integ.id} and ativo order by padrao desc, id limit 1`
+      )[0];
+      if (!conta) {
+        resultado.ignorados += 1;
+        return marcar("nenhuma conta ligada à integração");
+      }
+      const saldo = Math.round((Number(t.valor) - Number(t.valor_recebido)) * 100);
+      const pago = Math.round(ev.valor * 100);
+      // pago a mais = juros/multa; a menos = baixa parcial
+      const juros = pago > saldo ? (pago - saldo) / 100 : 0;
+      await baixarTitulo(tx, "receber", {
+        id: cob.receber_id,
+        data: ev.data || new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10),
+        valor: ev.valor,
+        juros,
+        desconto: 0,
+        contaId: conta.id,
+        formaId: null,
+        usuarioId: "webhook",
+        origem: "webhook",
+        origemMovimento: "webhook",
+        eventoId: `${integ.id}:${ev.eventoId}`,
+      });
+      await tx`update cd_cobrancas_bancarias set situacao = 'paga' where id = ${cob.id}`;
+      resultado.baixados += 1;
+      return marcar("baixado");
+    });
+  }
+  return { status: 200, corpo: { ok: true, ...resultado } };
+}

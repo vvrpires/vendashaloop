@@ -14,6 +14,7 @@ import {
   opcoesReceber,
   saveReceber,
 } from "@/lib/financeiro.functions";
+import { gerarCobranca, listCobrancas, opcoesIntegracao } from "@/lib/integracoes.functions";
 
 export const Route = createFileRoute("/_app/contas-receber")({ component: ContasReceberPage });
 
@@ -67,6 +68,14 @@ export function ContasReceberPage() {
     t: Titulo;
     baixas: Awaited<ReturnType<typeof listBaixas>>;
   } | null>(null);
+  // rev.71: cobrança no banco (boleto com Pix / Pix imediato)
+  const [cobrar, setCobrar] = useState<null | {
+    t: Titulo;
+    integracaoId: string;
+    tipo: string;
+    lista: Awaited<ReturnType<typeof listCobrancas>>;
+  }>(null);
+  const [integracoes, setIntegracoes] = useState<Awaited<ReturnType<typeof opcoesIntegracao>>>([]);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
 
@@ -82,6 +91,13 @@ export function ContasReceberPage() {
     opcoesReceber()
       .then(setOp)
       .catch(() => undefined);
+    opcoesIntegracao()
+      .then((l) =>
+        setIntegracoes(
+          l.filter((i) => i.ativo && (i.recursos.includes("boleto") || i.recursos.includes("pix"))),
+        ),
+      )
+      .catch(() => setIntegracoes([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -463,6 +479,88 @@ export function ContasReceberPage() {
         </Card>
       ) : null}
 
+      {cobrar ? (
+        <Card>
+          <div className="flex items-start justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Cobrar no banco</h2>
+              <p className="text-sm text-muted">
+                {cobrar.t.cliente || "Sem cliente"} · {cobrar.t.descricao} · saldo {brl(cobrar.t.saldo)}
+              </p>
+            </div>
+            <Button variant="ghost" type="button" onClick={() => setCobrar(null)}>
+              Fechar
+            </Button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <Field label="Integração">
+              <SelectInput
+                aria-label="Integração da cobrança"
+                value={cobrar.integracaoId}
+                onChange={(e) => setCobrar({ ...cobrar, integracaoId: e.target.value })}
+              >
+                {integracoes.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.nome}
+                  </option>
+                ))}
+              </SelectInput>
+            </Field>
+            <Field label="Tipo">
+              <SelectInput
+                aria-label="Tipo de cobrança"
+                value={cobrar.tipo}
+                onChange={(e) => setCobrar({ ...cobrar, tipo: e.target.value })}
+              >
+                <option value="boleto">Boleto com Pix</option>
+                <option value="pix">Pix imediato</option>
+              </SelectInput>
+            </Field>
+            <Button
+              type="button"
+              onClick={() =>
+                void executar(
+                  "Emitindo no banco...",
+                  () =>
+                    gerarCobranca({
+                      data: { receberId: cobrar.t.id, integracaoId: cobrar.integracaoId, tipo: cobrar.tipo },
+                    }),
+                  "Cobrança emitida. Quando o banco avisar o pagamento, a baixa é automática.",
+                ).then(
+                  async (ok) =>
+                    ok &&
+                    setCobrar({
+                      ...cobrar,
+                      lista: await listCobrancas({ data: { receberId: cobrar.t.id } }),
+                    }),
+                )
+              }
+            >
+              Emitir cobrança
+            </Button>
+          </div>
+          {cobrar.lista.length ? (
+            <ul className="mt-3 divide-y divide-line text-sm">
+              {cobrar.lista.map((c) => (
+                <li key={c.id} className="py-2">
+                  <p>
+                    {c.tipo === "boleto" ? "Boleto com Pix" : "Pix"} · {c.integracao} · {brl(c.valor)} ·{" "}
+                    <span className="font-semibold">{c.situacao}</span> ·{" "}
+                    {new Date(c.em).toLocaleString("pt-BR")}
+                  </p>
+                  {c.linhaDigitavel ? (
+                    <p className="break-all font-mono text-xs">Linha digitável: {c.linhaDigitavel}</p>
+                  ) : null}
+                  {c.pixCopiaECola ? (
+                    <p className="break-all font-mono text-xs">Pix copia e cola: {c.pixCopiaECola}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Card>
+      ) : null}
+
       {historico ? (
         <Card>
           <div className="flex items-start justify-between">
@@ -578,6 +676,25 @@ export function ContasReceberPage() {
                       {pode?.baixar && ["aberto", "parcial"].includes(t.status) ? (
                         <Button type="button" onClick={() => abrirBaixa(t)}>
                           Dar Baixa
+                        </Button>
+                      ) : null}
+                      {pode?.cobrar && integracoes.length && ["aberto", "parcial"].includes(t.status) ? (
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          onClick={async () => {
+                            setBaixa(null);
+                            setNovo(null);
+                            setHistorico(null);
+                            setCobrar({
+                              t,
+                              integracaoId: String(integracoes[0].id),
+                              tipo: "boleto",
+                              lista: await listCobrancas({ data: { receberId: t.id } }).catch(() => []),
+                            });
+                          }}
+                        >
+                          Cobrar
                         </Button>
                       ) : null}
                       {t.status !== "aberto" && t.status !== "cancelado" ? (

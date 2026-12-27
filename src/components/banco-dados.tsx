@@ -36,6 +36,9 @@ const NOMES = {
   cd_contas_pagar: "Contas a pagar",
   cd_ofx_importacoes: "Extratos OFX importados",
   cd_ofx_transacoes: "Lançamentos de extrato OFX",
+  cd_integracoes_bancarias: "Integrações bancárias",
+  cd_cobrancas_bancarias: "Cobranças no banco",
+  cd_webhook_eventos: "Eventos de webhook",
   cd_baixas_financeiras: "Baixas financeiras",
   user: "Usuários",
 };

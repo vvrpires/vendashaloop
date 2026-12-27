@@ -17,6 +17,7 @@ import {
   saveFormasPagamento,
   transferir,
 } from "@/lib/financeiro.functions";
+import { opcoesIntegracao } from "@/lib/integracoes.functions";
 
 export const Route = createFileRoute("/_app/contas-bancarias")({ component: ContasBancariasPage });
 
@@ -42,6 +43,7 @@ const vazia = () => ({
   dataReferencia: todayIso(),
   padrao: false,
   ativo: true,
+  integracaoId: "",
 });
 
 export function ContasBancariasPage() {
@@ -60,6 +62,8 @@ export function ContasBancariasPage() {
   const [novaForma, setNovaForma] = useState("");
   const [cats, setCats] = useState<Awaited<ReturnType<typeof listCategorias>>>([]);
   const [novaCat, setNovaCat] = useState({ nome: "", tipo: "despesa" });
+  // rev.71: integrações configuradas pela TI (só nome; sem credenciais)
+  const [integracoes, setIntegracoes] = useState<Awaited<ReturnType<typeof opcoesIntegracao>>>([]);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
 
@@ -71,6 +75,7 @@ export function ContasBancariasPage() {
       setTransf(t);
       setFormas(f);
       setCats(c);
+      setIntegracoes(await opcoesIntegracao().catch(() => []));
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível carregar.");
     }
@@ -212,8 +217,21 @@ export function ContasBancariasPage() {
                   />
                 </Field>
                 <Field label="Integração bancária">
-                  <SelectInput aria-label="Integração bancária" value="" disabled>
+                  <SelectInput
+                    aria-label="Integração bancária"
+                    value={form.integracaoId ?? ""}
+                    disabled={form.tipo === "caixa"}
+                    onChange={(e) => setForm({ ...form, integracaoId: e.target.value })}
+                  >
                     <option value="">Manual / OFX</option>
+                    {integracoes
+                      .filter((i) => i.ativo || String(i.id) === String(form.integracaoId))
+                      .map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.nome}
+                          {i.ativo ? "" : " (inativa)"}
+                        </option>
+                      ))}
                   </SelectInput>
                 </Field>
                 <Field label="Saldo inicial">
@@ -315,6 +333,7 @@ export function ContasBancariasPage() {
                                 dataReferencia: c.dataReferencia,
                                 padrao: c.padrao,
                                 ativo: c.ativo,
+                                integracaoId: c.integracaoId ? String(c.integracaoId) : "",
                               })
                             }
                           >

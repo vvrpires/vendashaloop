@@ -31,6 +31,7 @@ import { Route as AppEstoqueRouteImport } from './routes/_app/estoque'
 import { Route as AppEstoqueUsuarioRouteImport } from './routes/_app/estoque-usuario'
 import { Route as AppFluxoCaixaRouteImport } from './routes/_app/fluxo-caixa'
 import { Route as AppGruposUsuariosRouteImport } from './routes/_app/grupos-usuarios'
+import { Route as AppIntegracoesBancariasRouteImport } from './routes/_app/integracoes-bancarias'
 import { Route as AppLocaisEstoqueRouteImport } from './routes/_app/locais-estoque'
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
 import { Route as AppPainelRouteImport } from './routes/_app/painel'
@@ -42,6 +43,8 @@ import { Route as AppTemaRouteImport } from './routes/_app/tema'
 import { Route as AppTemasSistemaRouteImport } from './routes/_app/temas-sistema'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiNotaTokenRouteImport } from './routes/api/nota/$token'
+import { Route as ApiWebhookBancoIdRouteImport } from './routes/api/webhook/banco.$id'
+import { Route as ApiWebhookBancoIdTokenRouteImport } from './routes/api/webhook/banco.$id.$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -152,6 +155,11 @@ const AppGruposUsuariosRoute = AppGruposUsuariosRouteImport.update({
   path: '/grupos-usuarios',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppIntegracoesBancariasRoute = AppIntegracoesBancariasRouteImport.update({
+  id: '/integracoes-bancarias',
+  path: '/integracoes-bancarias',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppLocaisEstoqueRoute = AppLocaisEstoqueRouteImport.update({
   id: '/locais-estoque',
   path: '/locais-estoque',
@@ -207,6 +215,16 @@ const ApiNotaTokenRoute = ApiNotaTokenRouteImport.update({
   path: '/api/nota/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhookBancoIdRoute = ApiWebhookBancoIdRouteImport.update({
+  id: '/api/webhook/banco/$id',
+  path: '/api/webhook/banco/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhookBancoIdTokenRoute = ApiWebhookBancoIdTokenRouteImport.update({
+  id: '/$token',
+  path: '/$token',
+  getParentRoute: () => ApiWebhookBancoIdRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -230,6 +248,7 @@ export interface FileRoutesByFullPath {
   '/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/integracoes-bancarias': typeof AppIntegracoesBancariasRoute
   '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
@@ -241,6 +260,8 @@ export interface FileRoutesByFullPath {
   '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
+  '/api/webhook/banco/$id': typeof ApiWebhookBancoIdRouteWithChildren
+  '/api/webhook/banco/$id/$token': typeof ApiWebhookBancoIdTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -264,6 +285,7 @@ export interface FileRoutesByTo {
   '/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/integracoes-bancarias': typeof AppIntegracoesBancariasRoute
   '/locais-estoque': typeof AppLocaisEstoqueRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
@@ -275,6 +297,8 @@ export interface FileRoutesByTo {
   '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
+  '/api/webhook/banco/$id': typeof ApiWebhookBancoIdRouteWithChildren
+  '/api/webhook/banco/$id/$token': typeof ApiWebhookBancoIdTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -300,6 +324,7 @@ export interface FileRoutesById {
   '/_app/estoque-usuario': typeof AppEstoqueUsuarioRoute
   '/_app/fluxo-caixa': typeof AppFluxoCaixaRoute
   '/_app/grupos-usuarios': typeof AppGruposUsuariosRoute
+  '/_app/integracoes-bancarias': typeof AppIntegracoesBancariasRoute
   '/_app/locais-estoque': typeof AppLocaisEstoqueRoute
   '/_app/orcamentos': typeof AppOrcamentosRoute
   '/_app/painel': typeof AppPainelRoute
@@ -311,6 +336,8 @@ export interface FileRoutesById {
   '/_app/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
+  '/api/webhook/banco/$id': typeof ApiWebhookBancoIdRouteWithChildren
+  '/api/webhook/banco/$id/$token': typeof ApiWebhookBancoIdTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -336,6 +363,7 @@ export interface FileRouteTypes {
     | '/estoque-usuario'
     | '/fluxo-caixa'
     | '/grupos-usuarios'
+    | '/integracoes-bancarias'
     | '/locais-estoque'
     | '/orcamentos'
     | '/painel'
@@ -347,6 +375,8 @@ export interface FileRouteTypes {
     | '/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
+    | '/api/webhook/banco/$id'
+    | '/api/webhook/banco/$id/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -370,6 +400,7 @@ export interface FileRouteTypes {
     | '/estoque-usuario'
     | '/fluxo-caixa'
     | '/grupos-usuarios'
+    | '/integracoes-bancarias'
     | '/locais-estoque'
     | '/orcamentos'
     | '/painel'
@@ -381,6 +412,8 @@ export interface FileRouteTypes {
     | '/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
+    | '/api/webhook/banco/$id'
+    | '/api/webhook/banco/$id/$token'
   id:
     | '__root__'
     | '/'
@@ -405,6 +438,7 @@ export interface FileRouteTypes {
     | '/_app/estoque-usuario'
     | '/_app/fluxo-caixa'
     | '/_app/grupos-usuarios'
+    | '/_app/integracoes-bancarias'
     | '/_app/locais-estoque'
     | '/_app/orcamentos'
     | '/_app/painel'
@@ -416,6 +450,8 @@ export interface FileRouteTypes {
     | '/_app/temas-sistema'
     | '/api/auth/$'
     | '/api/nota/$token'
+    | '/api/webhook/banco/$id'
+    | '/api/webhook/banco/$id/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -424,6 +460,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiNotaTokenRoute: typeof ApiNotaTokenRoute
+  ApiWebhookBancoIdRoute: typeof ApiWebhookBancoIdRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -582,6 +619,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppGruposUsuariosRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/integracoes-bancarias': {
+      id: '/_app/integracoes-bancarias'
+      path: '/integracoes-bancarias'
+      fullPath: '/integracoes-bancarias'
+      preLoaderRoute: typeof AppIntegracoesBancariasRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/locais-estoque': {
       id: '/_app/locais-estoque'
       path: '/locais-estoque'
@@ -659,6 +703,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiNotaTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/webhook/banco/$id': {
+      id: '/api/webhook/banco/$id'
+      path: '/api/webhook/banco/$id'
+      fullPath: '/api/webhook/banco/$id'
+      preLoaderRoute: typeof ApiWebhookBancoIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/webhook/banco/$id/$token': {
+      id: '/api/webhook/banco/$id/$token'
+      path: '/$token'
+      fullPath: '/api/webhook/banco/$id/$token'
+      preLoaderRoute: typeof ApiWebhookBancoIdTokenRouteImport
+      parentRoute: typeof ApiWebhookBancoIdRoute
+    }
   }
 }
 
@@ -682,6 +740,7 @@ interface AppRouteRouteChildren {
   AppEstoqueUsuarioRoute: typeof AppEstoqueUsuarioRoute
   AppFluxoCaixaRoute: typeof AppFluxoCaixaRoute
   AppGruposUsuariosRoute: typeof AppGruposUsuariosRoute
+  AppIntegracoesBancariasRoute: typeof AppIntegracoesBancariasRoute
   AppLocaisEstoqueRoute: typeof AppLocaisEstoqueRoute
   AppOrcamentosRoute: typeof AppOrcamentosRoute
   AppPainelRoute: typeof AppPainelRoute
@@ -713,6 +772,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppEstoqueUsuarioRoute: AppEstoqueUsuarioRoute,
   AppFluxoCaixaRoute: AppFluxoCaixaRoute,
   AppGruposUsuariosRoute: AppGruposUsuariosRoute,
+  AppIntegracoesBancariasRoute: AppIntegracoesBancariasRoute,
   AppLocaisEstoqueRoute: AppLocaisEstoqueRoute,
   AppOrcamentosRoute: AppOrcamentosRoute,
   AppPainelRoute: AppPainelRoute,
@@ -728,12 +788,24 @@ const AppRouteRouteWithChildren = AppRouteRoute._addFileChildren(
   AppRouteRouteChildren,
 )
 
+interface ApiWebhookBancoIdRouteChildren {
+  ApiWebhookBancoIdTokenRoute: typeof ApiWebhookBancoIdTokenRoute
+}
+
+const ApiWebhookBancoIdRouteChildren: ApiWebhookBancoIdRouteChildren = {
+  ApiWebhookBancoIdTokenRoute: ApiWebhookBancoIdTokenRoute,
+}
+
+const ApiWebhookBancoIdRouteWithChildren =
+  ApiWebhookBancoIdRoute._addFileChildren(ApiWebhookBancoIdRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRouteRoute: AppRouteRouteWithChildren,
   LoginRoute: LoginRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiNotaTokenRoute: ApiNotaTokenRoute,
+  ApiWebhookBancoIdRoute: ApiWebhookBancoIdRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

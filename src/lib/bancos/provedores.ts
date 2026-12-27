@@ -1,0 +1,65 @@
+// rev.71: catálogo dos provedores bancários prontos (só metadados; nada de segredo aqui).
+// Provedor novo = um adaptador em src/lib/bancos/<id>.server.ts + uma entrada nesta lista.
+
+export type CampoCredencial = {
+  id: string;
+  label: string;
+  tipo: "texto" | "segredo" | "arquivo";
+  obrigatorio: boolean;
+  ajuda?: string;
+  aceita?: string;
+};
+
+export type Provedor = {
+  id: string;
+  nome: string;
+  descricao: string;
+  recursos: ("testar" | "pix" | "boleto" | "extrato" | "webhook")[];
+  campos: CampoCredencial[];
+};
+
+export const PROVEDORES: Provedor[] = [
+  {
+    id: "manual_ofx",
+    nome: "Manual / OFX",
+    descricao: "Sem conexão com o banco: baixas manuais e importação do extrato OFX no Fluxo de Caixa.",
+    recursos: ["testar"],
+    campos: [],
+  },
+  {
+    id: "inter",
+    nome: "Banco Inter (PJ)",
+    descricao:
+      "API do Inter Empresas: boleto com Pix (Cobrança v3), Pix imediato, extrato e webhook de recebimento. Usa certificado .crt/.key (mTLS) e OAuth.",
+    recursos: ["testar", "pix", "boleto", "extrato", "webhook"],
+    campos: [
+      { id: "clientId", label: "Client ID", tipo: "segredo", obrigatorio: true },
+      { id: "clientSecret", label: "Client Secret", tipo: "segredo", obrigatorio: true },
+      {
+        id: "certificado",
+        label: "Certificado (.crt)",
+        tipo: "arquivo",
+        obrigatorio: true,
+        aceita: ".crt,.pem",
+        ajuda: "Baixado no Internet Banking junto com a aplicação.",
+      },
+      { id: "chavePrivada", label: "Chave (.key)", tipo: "arquivo", obrigatorio: true, aceita: ".key,.pem" },
+      {
+        id: "contaCorrente",
+        label: "Conta corrente",
+        tipo: "texto",
+        obrigatorio: false,
+        ajuda: "Só se a aplicação tiver acesso a mais de uma conta.",
+      },
+      {
+        id: "chavePix",
+        label: "Chave Pix",
+        tipo: "texto",
+        obrigatorio: false,
+        ajuda: "Para Pix imediato (cobrança).",
+      },
+    ],
+  },
+];
+
+export const provedorPorId = (id: string) => PROVEDORES.find((p) => p.id === id) ?? null;

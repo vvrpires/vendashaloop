@@ -68,6 +68,7 @@ export const MATRIZ: LinhaPermissao[] = [
     extras: [
       { id: "contas_receber_baixar", nome: "Dar baixa (receber)" },
       { id: "contas_receber_estornar", nome: "Estornar recebimento" },
+      { id: "contas_receber_cobrar", nome: "Emitir boleto/Pix no banco" },
     ],
   },
   {
@@ -169,6 +170,17 @@ export const MATRIZ: LinhaPermissao[] = [
     nome: "Estoque por Usuário",
     modulo: "Gestão de TI",
     acoes: { ver: "estoque_usuario", editar: "estoque_usuario_editar" },
+  },
+  {
+    tela: "tl_integracoes_bancarias",
+    nome: "Integrações Bancárias",
+    modulo: "Gestão de TI",
+    acoes: {
+      ver: "integracoes_bancarias",
+      criar: "integracoes_bancarias_criar",
+      editar: "integracoes_bancarias_editar",
+      excluir: "integracoes_bancarias_excluir",
+    },
   },
   {
     tela: "tl_rel_ti",
