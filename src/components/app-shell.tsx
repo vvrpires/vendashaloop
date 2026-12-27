@@ -37,6 +37,12 @@ const links = [
     icone: "produtos",
   },
   {
+    to: "/estoque",
+    label: "Estoque",
+    perm: "estoque",
+    icone: "estoque",
+  },
+  {
     to: "/relatorios",
     label: "Relatórios",
     perm: "relatorios",
@@ -65,6 +71,12 @@ function Icone({ nome }) {
   };
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0" aria-hidden>
+      {nome === "estoque" ? (
+        <>
+          <path d="M3 8l9-5 9 5v8l-9 5-9-5z" {...comum} />
+          <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
+        </>
+      ) : null}
       {nome === "painel" ? (
         <>
           <rect x="3" y="3" width="7" height="7" rx="1" {...comum} />

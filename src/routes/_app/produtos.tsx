@@ -17,7 +17,11 @@ const empty = {
   ncm: "",
   cfop: "5102",
   cst: "102",
+  // rev.55: estoque (só para Produto)
+  controlaEstoque: false,
+  estoqueMinimo: 0,
 };
+const fmtQtd = (valor) => Number(valor || 0).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
 const ncms = [
   ["84713012", "84713012 — Notebook"],
   ["84713019", "84713019 — Outro computador portátil"],
@@ -135,6 +139,9 @@ export function ProdutosPage() {
                   ...form,
                   tipo,
                   ncm: tipo === "servico" ? "" : form.ncm,
+                  // produto novo controla estoque por padrão; serviço nunca controla
+                  controlaEstoque: tipo === "produto" ? (form.id ? form.controlaEstoque : true) : false,
+                  estoqueMinimo: tipo === "produto" ? form.estoqueMinimo : 0,
                 });
               }}
             >
@@ -177,6 +184,33 @@ export function ProdutosPage() {
               }
             />
           </Field>
+          {form.tipo === "produto" ? (
+            <>
+              <label className="flex items-center gap-2 self-end pb-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--color-accent,#0056b3)]"
+                  checked={Boolean(form.controlaEstoque)}
+                  onChange={(e) => setForm({ ...form, controlaEstoque: e.target.checked })}
+                />
+                Controlar estoque
+              </label>
+              {form.controlaEstoque ? (
+                <Field label="Estoque mínimo">
+                  <TextInput
+                    inputMode="decimal"
+                    value={String(form.estoqueMinimo ?? 0)}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        estoqueMinimo: e.target.value.replace(",", ".").replace(/[^\d.]/g, ""),
+                      })
+                    }
+                  />
+                </Field>
+              ) : null}
+            </>
+          ) : null}
           <div className="flex items-end gap-2">
             <Button type="submit" disabled={busy}>
               {form.id ? "Atualizar" : "Adicionar"}
@@ -206,6 +240,16 @@ export function ProdutosPage() {
                   {row.tipo === "produto" ? "Produto" : "Serviço"}
                   {row.ncm ? ` · NCM ${row.ncm}` : ""}
                 </p>
+                {row.controlaEstoque ? (
+                  <p className="text-sm tabular-nums">
+                    <span className={row.estoqueSaldo <= row.estoqueMinimo ? "text-danger" : "text-muted"}>
+                      Estoque: {fmtQtd(row.estoqueSaldo)} {unidadeDe(row.unidade)}
+                      {row.estoqueSaldo <= row.estoqueMinimo
+                        ? ` · abaixo do mínimo (${fmtQtd(row.estoqueMinimo)})`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
               </div>
               <div className="flex gap-2">
                 <Button

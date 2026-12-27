@@ -6,6 +6,7 @@ export type PermissaoId =
   | "empresa"
   | "usuarios"
   | "relatorios"
+  | "estoque"
   | "orcamentos_criar"
   | "orcamentos_excluir"
   | "orcamentos_venda"
@@ -21,6 +22,7 @@ export const PERMISSOES: { id: PermissaoId; label: string; grupo: string }[] = [
   { id: "empresa", label: "Minha empresa", grupo: "Telas" },
   { id: "usuarios", label: "Usuários", grupo: "Telas" },
   { id: "relatorios", label: "Relatórios", grupo: "Telas" },
+  { id: "estoque", label: "Estoque", grupo: "Telas" },
   { id: "orcamentos_criar", label: "Criar e editar", grupo: "Orçamentos" },
   { id: "orcamentos_excluir", label: "Excluir", grupo: "Orçamentos" },
   { id: "orcamentos_venda", label: "Confirmar venda", grupo: "Orçamentos" },

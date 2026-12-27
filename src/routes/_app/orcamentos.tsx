@@ -183,7 +183,7 @@ export function OrcamentosPage() {
       ...draft,
       status: "venda",
     };
-    const saved = await saveOrcamento({ data: next });
+    const saved = await comCarregando("Confirmando a venda...", () => saveOrcamento({ data: next }));
     setNumero(saved.numero);
     setDraft({
       ...next,
@@ -200,6 +200,18 @@ export function OrcamentosPage() {
     const saved = await saveOrcamento({ data: next });
     setNumero(saved.numero);
     setDraft({ ...next, id: saved.id });
+    await reload();
+  }
+  // rev.55: cancelar a venda devolve o estoque (o servidor estorna os produtos)
+  async function cancelarVenda() {
+    if (!draft || draft.status !== "venda") return;
+    if (!confirm("Cancelar esta venda? Os produtos voltam para o estoque.")) return;
+    setError("");
+    const next = { ...draft, status: "cancelado" };
+    const saved = await saveOrcamento({ data: next });
+    setNumero(saved.numero);
+    setDraft({ ...next, id: saved.id });
+    setAviso("Venda cancelada. Os produtos voltaram para o estoque.");
     await reload();
   }
   async function printOs() {
@@ -576,6 +588,7 @@ export function OrcamentosPage() {
                           desc: product.descricao,
                           qtd: 1,
                           unit: product.valor,
+                          produtoId: product.id,
                         },
                       ],
                     });
@@ -618,8 +631,9 @@ export function OrcamentosPage() {
                     value={item.desc}
                     onChange={(e) => {
                       const itens = draft.itens.slice();
+                      const { produtoId: _codigo, ...semCodigo } = item;
                       itens[index] = {
-                        ...item,
+                        ...semCodigo,
                         desc: caixaAlta(e.target.value),
                       };
                       setDraft({
@@ -855,6 +869,19 @@ export function OrcamentosPage() {
                   }}
                 >
                   Cancelar orçamento
+                </Button>
+              ) : null}
+              {acesso.venda && draft.id && draft.status === "venda" ? (
+                <Button
+                  variant="danger"
+                  type="button"
+                  onClick={() => {
+                    cancelarVenda().catch((err) =>
+                      setError(err instanceof Error ? err.message : "Falha ao cancelar a venda."),
+                    );
+                  }}
+                >
+                  Cancelar venda
                 </Button>
               ) : null}
               <Button variant="ghost" type="button" onClick={() => setDraft(null)}>
