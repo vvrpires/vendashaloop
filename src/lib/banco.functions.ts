@@ -87,7 +87,9 @@ function enderecoValido(url) {
   return limpo;
 }
 async function exigirAdmin(userId) {
-  if ((await (await getSql())`select role from profiles where user_id = ${userId}`)[0]?.role !== "superadmin")
+  if (
+    (await (await getSql())`select role from cd_usuarios where user_id = ${userId}`)[0]?.role !== "superadmin"
+  )
     throw new Error("Apenas o administrador do sistema pode alterar o banco.");
 }
 async function aplicarMigrations(url) {
@@ -212,7 +214,7 @@ async function abrirCliente(url) {
 async function registrar(sqlOuQ, tipo, dados) {
   const q = typeof sqlOuQ === "function" && !("query" in sqlOuQ) ? sqlOuQ : (t, p) => sqlOuQ.query(t, p);
   await q(
-    `insert into backups_registro (tipo, arquivo, tamanho, registros, detalhe, usuario_id) values ($1, $2, $3, $4, $5, $6)`,
+    `insert into cd_backups_registro (tipo, arquivo, tamanho, registros, detalhe, usuario_id) values ($1, $2, $3, $4, $5, $6)`,
     [
       tipo,
       dados.arquivo ?? "",
@@ -230,7 +232,14 @@ function resumoCabecalho(c) {
     origem: c.origem,
     tabelas: Object.keys(c.contagem ?? {}).length,
     registros: totalDe(c.contagem),
-    principais: ["clientes", "produtos", "orcamentos", "notas_fiscais", "estoque_movimentos", "user"]
+    principais: [
+      "cd_clientes",
+      "cd_produtos",
+      "cd_orcamentos",
+      "cd_notas_fiscais",
+      "cd_estoque_movimentos",
+      "user",
+    ]
       .filter((t) => t in (c.contagem ?? {}))
       .map((t) => ({ tabela: t, total: Number(c.contagem[t]) })),
     ultimaMigracao: (c.migracoes ?? []).slice(-1)[0] ?? "",
@@ -247,13 +256,13 @@ export const getBanco = createServerFn({ method: "GET" })
     const info = (
       await sql`
         select split_part(version(), ' ', 2) as versao, pg_size_pretty(pg_database_size(current_database())) as tamanho,
-               (select count(*)::int from clientes) as clientes, (select count(*)::int from produtos) as produtos,
-               (select count(*)::int from orcamentos) as orcamentos, (select count(*)::int from notas_fiscais) as notas
+               (select count(*)::int from cd_clientes) as clientes, (select count(*)::int from cd_produtos) as produtos,
+               (select count(*)::int from cd_orcamentos) as orcamentos, (select count(*)::int from cd_notas_fiscais) as notas
       `
     )[0];
     const ultimo = async (tipo) => {
       const r = (
-        await sql`select created_at, arquivo, registros from backups_registro where tipo = ${tipo}
+        await sql`select created_at, arquivo, registros from cd_backups_registro where tipo = ${tipo}
                   order by id desc limit 1`.catch(() => [])
       )[0];
       return r
@@ -394,8 +403,16 @@ export const testarBanco = createServerFn({ method: "POST" })
 // quantos registros de cadastro/venda o banco já tem (0 = banco novo ou vazio)
 async function registrosDoSistema(q) {
   let total = 0;
-  for (const t of ["clientes", "produtos", "orcamentos", "notas_fiscais"]) {
-    const r = await q(`select count(*)::int as n from ${t}`).catch(() => [{ n: 0 }]);
+  // banco ainda com os nomes antigos (antes da rev.62) também conta
+  for (const [t, antigo] of [
+    ["cd_clientes", "clientes"],
+    ["cd_produtos", "produtos"],
+    ["cd_orcamentos", "orcamentos"],
+    ["cd_notas_fiscais", "notas_fiscais"],
+  ]) {
+    const r = await q(`select count(*)::int as n from ${t}`)
+      .catch(() => q(`select count(*)::int as n from ${antigo}`))
+      .catch(() => [{ n: 0 }]);
     total += Number(r[0]?.n ?? 0);
   }
   return total;

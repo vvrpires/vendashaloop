@@ -16,7 +16,24 @@ export type Consulta = (texto: string, params?: unknown[]) => Promise<Record<str
 
 export const FORMATO = "haloop-vendas-backup";
 // backups_registro fica de fora: o histórico de backups do servidor não volta no tempo numa restauração
-const FORA = ["_migrations", "session", "verification", "backups_registro"];
+const FORA = ["_migrations", "session", "verification", "cd_backups_registro"];
+// rev.62: nomes antigos (backups da rev.59/60, formato 1) -> nomes com prefixo cd_
+export const NOMES_ANTIGOS: Record<string, string> = {
+  clientes: "cd_clientes",
+  orcamentos: "cd_orcamentos",
+  produtos: "cd_produtos",
+  produtos_fornecedor: "cd_produtos_fornecedor",
+  estoque_movimentos: "cd_estoque_movimentos",
+  notas_entrada: "cd_nfe_entrada",
+  notas_fiscais: "cd_notas_fiscais",
+  inutilizacoes: "cd_inutilizacoes",
+  empresa: "cd_empresa",
+  profiles: "cd_usuarios",
+  grupos: "cd_perfis",
+  temas: "cd_temas",
+  backups_registro: "cd_backups_registro",
+};
+const nomeAtual = (t: string) => NOMES_ANTIGOS[t] ?? t;
 const id = (nome: string) => `"${String(nome).replace(/"/g, '""')}"`;
 
 export function modoDoBanco(url: string): "local" | "nuvem" | "externo" | "" {
@@ -58,7 +75,7 @@ export async function gerarBackup(q: Consulta, origem: string) {
   }
   const cabecalho = {
     formato: FORMATO,
-    versao: 1,
+    versao: 2, // 2 = tabelas com prefixo cd_ (rev.62)
     criadoEm: new Date().toISOString(),
     origem,
     migracoes: await migracoesAplicadas(q),
@@ -83,6 +100,10 @@ export function lerBackup(arquivo: Buffer) {
   }
   if (dados?.cabecalho?.formato !== FORMATO || typeof dados.tabelas !== "object")
     throw new Error("Esse arquivo não é um backup do sistema de vendas.");
+  // backup antigo (formato 1, antes do prefixo cd_): traz para os nomes atuais
+  const renomear = (obj) => Object.fromEntries(Object.entries(obj ?? {}).map(([t, v]) => [nomeAtual(t), v]));
+  dados.tabelas = renomear(dados.tabelas);
+  dados.cabecalho.contagem = renomear(dados.cabecalho.contagem);
   return dados as {
     cabecalho: {
       criadoEm: string;

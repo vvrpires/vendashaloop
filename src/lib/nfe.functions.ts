@@ -253,7 +253,7 @@ function configNfe(emp, base, numeroNf) {
 }
 async function notaAtiva(sql, orcamentoId, tipo) {
   const rows = await sql`
-    select id from notas_fiscais
+    select id from cd_notas_fiscais
     where orcamento_id = ${String(orcamentoId)} and tipo = ${tipo} and status = 'autorizada'
     limit 1
   `;
@@ -263,8 +263,8 @@ async function notaAtiva(sql, orcamentoId, tipo) {
 async function exigirAcessoNota(sql, userId, orcamentoId) {
   const who = await sql`
     select p.role, coalesce(g.permissoes, '') as permissoes
-    from profiles p
-    left join grupos g on g.id = p.grupo_id
+    from cd_usuarios p
+    left join cd_perfis g on g.id = p.grupo_id
     where p.user_id = ${userId}
   `;
   if (!who[0]) throw new Error("Sessão sem perfil.");
@@ -273,11 +273,11 @@ async function exigirAcessoNota(sql, userId, orcamentoId) {
   if (orcamentoId && who[0].role !== "admin" && who[0].role !== "superadmin") {
     const dono = await sql`
       select o.created_by::text as created_by, autor.grupo_id
-      from orcamentos o
-      left join profiles autor on autor.user_id = o.created_by
+      from cd_orcamentos o
+      left join cd_usuarios autor on autor.user_id = o.created_by
       where o.id = ${orcamentoId}
     `;
-    const meu = await sql`select grupo_id from profiles where user_id = ${userId}`;
+    const meu = await sql`select grupo_id from cd_usuarios where user_id = ${userId}`;
     const mesmoGrupo = meu[0]?.grupo_id && meu[0].grupo_id === dono[0]?.grupo_id;
     const proprio = dono[0]?.created_by === String(userId);
     if (!mesmoGrupo && !proprio) throw new Error("Esse orçamento é de outro grupo.");
@@ -298,10 +298,10 @@ export const emitirNota = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const sql = await getSql();
     await exigirAcessoNota(sql, context.userId, data.id);
-    const row = (await sql`select * from orcamentos where id = ${data.id}`)[0];
+    const row = (await sql`select * from cd_orcamentos where id = ${data.id}`)[0];
     if (!row) throw new Error("Orçamento não encontrado.");
     if (String(row.status) !== "venda") throw new Error("Confirme a venda antes de emitir a nota.");
-    const emp = (await sql`select * from empresa where id = 1`)[0];
+    const emp = (await sql`select * from cd_empresa where id = 1`)[0];
     if (!emp || !String(emp.nome ?? "").trim())
       throw new Error("Cadastre a empresa em Minha empresa antes de emitir a nota.");
     const cnpj = digits(String(emp.cnpj ?? ""));
@@ -314,10 +314,10 @@ export const emitirNota = createServerFn({ method: "POST" })
     if (!nomeCliente) throw new Error("Informe o nome do cliente.");
     const cliente = (
       await sql`
-      select * from clientes where nome = ${nomeCliente} order by created_at desc limit 1
+      select * from cd_clientes where nome = ${nomeCliente} order by created_at desc limit 1
     `
     )[0];
-    const produtos = await sql`select descricao, tipo, ncm, cfop, cst, unidade from produtos`;
+    const produtos = await sql`select descricao, tipo, ncm, cfop, cst, unidade from cd_produtos`;
     const itens = JSON.parse(String(row.itens ?? "[]"));
     const total = num(row.total);
     // rev.49: separa produtos (NF-e) e serviços (NFS-e) pelo Catálogo; item fora do Catálogo conta como serviço.
@@ -349,7 +349,7 @@ export const emitirNota = createServerFn({ method: "POST" })
         throw new Error(
           "Não há serviço no orçamento. A NFS-e é só para serviços (no Catálogo, tipo Serviço).",
         );
-      const seq = await sql`select proximo_nfse::int as n from empresa where id = 1`;
+      const seq = await sql`select proximo_nfse::int as n from cd_empresa where id = 1`;
       const discriminacao = itensServico
         .map((item) => String(item.desc ?? "").trim())
         .filter(Boolean)
@@ -367,14 +367,14 @@ export const emitirNota = createServerFn({ method: "POST" })
         tomadorNome: nomeCliente,
         ambiente,
       });
-      await sql`update empresa set proximo_nfse = proximo_nfse + 1 where id = 1`;
+      await sql`update cd_empresa set proximo_nfse = proximo_nfse + 1 where id = 1`;
       await sql`
-        update orcamentos set nfse_numero = ${nota.numero}, nfse_protocolo = ${nota.chave}, updated_at = now()
+        update cd_orcamentos set nfse_numero = ${nota.numero}, nfse_protocolo = ${nota.chave}, updated_at = now()
         where id = ${data.id}
       `;
       // rev.52: guarda a nota com o XML autorizado
       await sql`
-        insert into notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
+        insert into cd_notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
         values (${data.id}, 'nfse', ${ambiente}, ${nota.numero}, '1', ${nota.chave}, ${nota.chave}, ${nota.xml}, ${String(context.userId)})
       `;
       return {
@@ -423,7 +423,7 @@ export const emitirNota = createServerFn({ method: "POST" })
     if (!items.length)
       throw new Error("Não há produto no orçamento. Cadastre o item como produto, com NCM e CFOP.");
     // rev.49: o número só avança quando a SEFAZ autoriza (antes, cada recusa pulava um número)
-    const seq = await sql`select proximo_nfe::int as n from empresa where id = 1`;
+    const seq = await sql`select proximo_nfe::int as n from cd_empresa where id = 1`;
     const config = configNfe(emp, base, num(seq[0]?.n) || 1);
     const result = await createFiscalProvider(config).emit({
       referenceId: data.id,
@@ -474,16 +474,16 @@ export const emitirNota = createServerFn({ method: "POST" })
       console.error("[nfe] recusa", result.errorCode, principal, bruta.slice(0, 2000));
       throw new Error(motivo && !principal.includes(motivo) ? `${principal} — ${motivo}` : principal);
     }
-    await sql`update empresa set proximo_nfe = greatest(proximo_nfe, ${config.numeroNf + 1}) where id = 1`;
+    await sql`update cd_empresa set proximo_nfe = greatest(proximo_nfe, ${config.numeroNf + 1}) where id = 1`;
     const numeroNf = String(result.numeroDocumento ?? config.numeroNf);
     await sql`
-      update orcamentos
+      update cd_orcamentos
       set nfe_chave = ${result.chaveAcesso ?? ""}, nfe_protocolo = ${result.protocolo ?? ""}, nfe_numero = ${numeroNf}, updated_at = now()
       where id = ${data.id}
     `;
     // rev.52: guarda a nota com o XML autorizado (nfeProc)
     await sql`
-      insert into notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
+      insert into cd_notas_fiscais (orcamento_id, tipo, ambiente, numero, serie, chave, protocolo, xml, emitida_por)
       values (${data.id}, 'nfe', ${ambiente}, ${numeroNf}, ${config.serie}, ${result.chaveAcesso ?? ""},
               ${result.protocolo ?? ""}, ${result.xmlAutorizado ?? ""}, ${String(context.userId)})
     `;
@@ -542,7 +542,7 @@ function caminhoLogoPadrao() {
 
 /** Logo do PDF: a do Tema (Configuração › Temas › Logo do PDF) ou a padrão do sistema. */
 async function logoDoPdf(sql) {
-  const emp = (await sql`select logo from empresa where id = 1`)[0];
+  const emp = (await sql`select logo from cd_empresa where id = 1`)[0];
   const dataUrl = String(emp?.logo ?? "");
   const achado = dataUrl.match(/^data:image\/(png|jpe?g);base64,(.+)$/);
   if (achado) {
@@ -623,7 +623,7 @@ async function buscarCancelamentoNfe(chave, ambiente) {
 }
 
 async function notaDoUsuario(sql, userId, notaId) {
-  const nota = (await sql`select * from notas_fiscais where id = ${notaId}`)[0];
+  const nota = (await sql`select * from cd_notas_fiscais where id = ${notaId}`)[0];
   if (!nota) throw new Error("Nota não encontrada.");
   await exigirAcessoNota(sql, userId, nota.orcamento_id);
   return nota;
@@ -638,8 +638,8 @@ export const listarNotas = createServerFn({ method: "GET" })
     const rows = await sql`
       select n.id, n.tipo, n.ambiente, n.numero, n.serie, n.chave, n.status, (n.xml <> '') as tem_xml, n.created_at,
              n.cancelada_em, n.justificativa_cancelamento, o.cliente_nome, o.cliente_email, o.cliente_telefone
-      from notas_fiscais n
-      left join orcamentos o on o.id::text = n.orcamento_id
+      from cd_notas_fiscais n
+      left join cd_orcamentos o on o.id::text = n.orcamento_id
       where n.orcamento_id = ${data.id} order by n.created_at
     `;
     return rows.map((row) => ({
@@ -665,7 +665,7 @@ async function xmlDaNota(sql, nota) {
   let xml = String(nota.xml ?? "");
   if (!xml && nota.tipo === "nfse" && nota.chave) {
     xml = await buscarXmlNfse(nota.chave, nota.ambiente);
-    await sql`update notas_fiscais set xml = ${xml} where id = ${nota.id}`;
+    await sql`update cd_notas_fiscais set xml = ${xml} where id = ${nota.id}`;
   }
   if (!xml)
     throw new Error(
@@ -681,7 +681,7 @@ async function arquivoDaNota(sql, nota, formato) {
     if (!nota.xml_cancelamento && nota.tipo === "nfe" && nota.chave) {
       // notas canceladas antes de o sistema guardar o evento: busca na SEFAZ
       const xml = await buscarCancelamentoNfe(nota.chave, nota.ambiente);
-      await sql`update notas_fiscais set xml_cancelamento = ${xml} where id = ${nota.id}`;
+      await sql`update cd_notas_fiscais set xml_cancelamento = ${xml} where id = ${nota.id}`;
       nota.xml_cancelamento = xml;
     }
     if (!nota.xml_cancelamento) throw new Error("Esta nota não tem XML de cancelamento.");
@@ -744,7 +744,7 @@ export const cancelarNota = createServerFn({ method: "POST" })
     const nota = await notaDoUsuario(sql, context.userId, data.notaId);
     if (nota.status === "cancelada") throw new Error("Esta nota já está cancelada.");
     if (!nota.chave) throw new Error("A nota não tem chave de acesso guardada; cancele pelo portal.");
-    const emp = (await sql`select * from empresa where id = 1`)[0];
+    const emp = (await sql`select * from cd_empresa where id = 1`)[0];
     const { base } = baseFiscal(emp);
     const ambiente = nota.ambiente === "producao" ? "producao" : "homologacao";
     let resultado;
@@ -797,7 +797,7 @@ export const cancelarNota = createServerFn({ method: "POST" })
         xmlCancelamento = await buscarCancelamentoNfe(nota.chave, ambiente).catch(() => "");
     }
     await sql`
-      update notas_fiscais
+      update cd_notas_fiscais
       set status = 'cancelada', cancelada_em = now(), cancelada_por = ${String(context.userId)},
           justificativa_cancelamento = ${data.justificativa}, xml_cancelamento = ${xmlCancelamento}
       where id = ${nota.id}
@@ -810,10 +810,10 @@ export const listarInutilizacoes = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const sql = await getSql();
     await exigirAcessoNota(sql, context.userId, "");
-    const emp = (await sql`select proximo_nfe, serie_nfe, ambiente from empresa where id = 1`)[0];
+    const emp = (await sql`select proximo_nfe, serie_nfe, ambiente from cd_empresa where id = 1`)[0];
     const rows = await sql`
       select id, ambiente, serie, numero_inicial, numero_final, justificativa, protocolo, created_at
-      from inutilizacoes order by created_at desc limit 50
+      from cd_inutilizacoes order by created_at desc limit 50
     `;
     return {
       proximoNfe: Number(emp?.proximo_nfe ?? 1),
@@ -850,11 +850,11 @@ export const inutilizarNfe = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const sql = await getSql();
     await exigirAcessoNota(sql, context.userId, "");
-    const emp = (await sql`select * from empresa where id = 1`)[0];
+    const emp = (await sql`select * from cd_empresa where id = 1`)[0];
     const { ambiente, base } = baseFiscal(emp);
     const config = configNfe(emp, base, data.inicio);
     const usados = await sql`
-      select numero from notas_fiscais
+      select numero from cd_notas_fiscais
       where tipo = 'nfe' and ambiente = ${ambiente} and serie = ${config.serie}
         and numero ~ '^[0-9]+$' and numero::int between ${data.inicio} and ${data.fim}
     `;
@@ -881,12 +881,12 @@ export const inutilizarNfe = createServerFn({ method: "POST" })
       );
     }
     await sql`
-      insert into inutilizacoes (ambiente, serie, numero_inicial, numero_final, justificativa, protocolo, xml, feita_por)
+      insert into cd_inutilizacoes (ambiente, serie, numero_inicial, numero_final, justificativa, protocolo, xml, feita_por)
       values (${ambiente}, ${config.serie}, ${data.inicio}, ${data.fim}, ${data.justificativa},
               ${resultado.protocolo ?? ""}, ${resultado.xmlEvento ?? resultado.xmlAutorizado ?? ""}, ${String(context.userId)})
     `;
     // se a faixa inutilizada é a próxima numeração, o sistema pula para depois dela
-    await sql`update empresa set proximo_nfe = ${data.fim + 1} where id = 1 and proximo_nfe between ${data.inicio} and ${data.fim}`;
+    await sql`update cd_empresa set proximo_nfe = ${data.fim + 1} where id = 1 and proximo_nfe between ${data.inicio} and ${data.fim}`;
     return { ok: true, protocolo: resultado.protocolo ?? "" };
   });
 
@@ -1039,7 +1039,7 @@ export const pdfNotaPublica = createServerFn({ method: "POST" })
     const [id, exp] = Buffer.from(corpo, "base64url").toString("utf8").split(".");
     if (!id || Number(exp) < Date.now() / 1000) return null;
     const sql = await getSql();
-    const nota = (await sql`select * from notas_fiscais where id = ${id}`)[0];
+    const nota = (await sql`select * from cd_notas_fiscais where id = ${id}`)[0];
     if (!nota) return null;
     const arquivo = await arquivoDaNota(sql, nota, "pdf");
     return { nome: arquivo.nome, base64: arquivo.buffer.toString("base64") };
@@ -1086,10 +1086,10 @@ export const compartilharNota = createServerFn({ method: "POST" })
     const xml = await xmlDaNota(sql, nota);
     const r = resumoDaNota(nota, xml);
     const nome = r.tipo === "nfe" ? "NF-e" : "NFS-e";
-    const empresa = (await sql`select nome, email from empresa where id = 1`)[0] ?? {};
+    const empresa = (await sql`select nome, email from cd_empresa where id = 1`)[0] ?? {};
     const emitente = r.emitente.nome || String(empresa.nome ?? "");
     // na homologação o destinatário vem como "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO..."; usa o nome do orçamento
-    const orc = (await sql`select cliente_nome from orcamentos where id::text = ${nota.orcamento_id}`)[0];
+    const orc = (await sql`select cliente_nome from cd_orcamentos where id::text = ${nota.orcamento_id}`)[0];
     const nomeCliente = String(orc?.cliente_nome ?? "") || (r.homologacao ? "" : r.destinatario.nome);
     const cliente = nomeCliente ? `, ${nomeCliente}` : "";
     const situacao = r.status === "cancelada" ? " (CANCELADA)" : "";

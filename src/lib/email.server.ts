@@ -39,7 +39,7 @@ export async function lerSmtp() {
     await sql`
       select smtp_host, smtp_porta, smtp_seguranca, smtp_usuario, smtp_senha, smtp_remetente_nome,
              smtp_remetente_email, smtp_testado_em, nome
-      from empresa where id = 1
+      from cd_empresa where id = 1
     `
   )[0];
   return {

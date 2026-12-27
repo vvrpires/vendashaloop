@@ -6,7 +6,9 @@ import { getSql } from "@/lib/db";
 
 const scrypt$1 = promisify(scrypt);
 async function exigirSuper(userId) {
-  if ((await (await getSql())`select role from profiles where user_id = ${userId}`)[0]?.role !== "superadmin")
+  if (
+    (await (await getSql())`select role from cd_usuarios where user_id = ${userId}`)[0]?.role !== "superadmin"
+  )
     throw new Error("Apenas o administrador do sistema entra em Configuração.");
 }
 async function hashSenha(senha) {
@@ -25,7 +27,7 @@ export const statusConfig = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     await exigirSuper(context.userId);
-    const rows = await (await getSql())`select senha_config from empresa where id = 1`;
+    const rows = await (await getSql())`select senha_config from cd_empresa where id = 1`;
     return { definida: Boolean(rows[0]?.senha_config) };
   });
 export const definirSenhaConfig = createServerFn({ method: "POST" })
@@ -43,9 +45,9 @@ export const definirSenhaConfig = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
     const sql = await getSql();
-    const salva = (await sql`select senha_config from empresa where id = 1`)[0]?.senha_config ?? "";
+    const salva = (await sql`select senha_config from cd_empresa where id = 1`)[0]?.senha_config ?? "";
     if (salva && !(await confere(data.atual, salva))) throw new Error("Senha atual incorreta.");
-    await sql`update empresa set senha_config = ${await hashSenha(data.senha)} where id = 1`;
+    await sql`update cd_empresa set senha_config = ${await hashSenha(data.senha)} where id = 1`;
     return { ok: true };
   });
 export const entrarConfig = createServerFn({ method: "POST" })
@@ -58,7 +60,7 @@ export const entrarConfig = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
     const salva =
-      (await (await getSql())`select senha_config from empresa where id = 1`)[0]?.senha_config ?? "";
+      (await (await getSql())`select senha_config from cd_empresa where id = 1`)[0]?.senha_config ?? "";
     if (!salva || !(await confere(data.senha, salva))) throw new Error("Senha incorreta.");
     return { ok: true };
   });

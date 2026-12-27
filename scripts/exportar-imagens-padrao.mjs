@@ -33,7 +33,7 @@ const pool = new pg.Pool({
   connectionString: url,
   ssl: url.includes("supabase") ? { rejectUnauthorized: false } : undefined,
 });
-const { rows } = await pool.query(`select ${Object.values(campos).join(", ")} from empresa where id = 1`);
+const { rows } = await pool.query(`select ${Object.values(campos).join(", ")} from cd_empresa where id = 1`);
 await pool.end();
 const linha = rows[0] ?? {};
 

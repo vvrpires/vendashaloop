@@ -136,8 +136,8 @@ async function member(userId) {
   const existing = await sql`
     select p.user_id, p.name, p.role, p.username, p.ativo, p.trocar_senha, p.senha_expira, p.senha_em,
            p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes
-    from profiles p
-    left join grupos g on g.id = p.grupo_id
+    from cd_usuarios p
+    left join cd_perfis g on g.id = p.grupo_id
     where p.user_id = ${id}
   `;
   const account = await sql`
@@ -151,17 +151,17 @@ async function member(userId) {
     const role = papel(existing[0].role, email);
     const username = role === "superadmin" && email === ADMIN_EMAIL ? ADMIN_USERNAME : derived;
     if (existing[0].role !== role || !existing[0].username)
-      await sql`update profiles set role = ${role}, name = ${name}, username = ${username} where user_id = ${id}`;
+      await sql`update cd_usuarios set role = ${role}, name = ${name}, username = ${username} where user_id = ${id}`;
     return {
       ...montarPerfil(existing[0], id, name, username, role),
       email,
     };
   }
-  const count = await sql`select count(*)::int as n from profiles`;
+  const count = await sql`select count(*)::int as n from cd_usuarios`;
   const role = num(count[0]?.n) === 0 ? "superadmin" : papel("", email);
   const username = role === "superadmin" && email === ADMIN_EMAIL ? ADMIN_USERNAME : derived;
   await sql`
-    insert into profiles (user_id, name, role, username)
+    insert into cd_usuarios (user_id, name, role, username)
     values (${id}, ${name}, ${role}, ${username})
     on conflict (user_id) do nothing
   `;
@@ -180,7 +180,7 @@ function ehDono(role) {
 }
 async function exigirOrcamento(who, id) {
   const sql = await getSql();
-  const rows = await sql`select created_by::text as created_by from orcamentos where id = ${id}`;
+  const rows = await sql`select created_by::text as created_by from cd_orcamentos where id = ${id}`;
   if (!rows[0]) throw new Error("Orçamento não encontrado.");
   if (ehDono(who.role)) return;
   if (!who.grupoId) {
@@ -191,7 +191,7 @@ async function exigirOrcamento(who, id) {
     !(
       await sql`
     select exists(
-      select 1 from profiles where user_id = ${rows[0].created_by} and grupo_id = ${who.grupoId}
+      select 1 from cd_usuarios where user_id = ${rows[0].created_by} and grupo_id = ${who.grupoId}
     ) as ok
   `
     )[0]?.ok
@@ -220,7 +220,7 @@ async function exigirUsuarios(userId) {
 }
 const GRUPO_ADMIN = "administrador";
 async function grupoAdminId(sql) {
-  const rows = await sql`select id from grupos where lower(trim(nome)) = ${GRUPO_ADMIN}`;
+  const rows = await sql`select id from cd_perfis where lower(trim(nome)) = ${GRUPO_ADMIN}`;
   return rows[0] ? String(rows[0].id) : "";
 }
 async function exigirSuper(userId) {
@@ -233,7 +233,7 @@ export const bootstrapAdmin = createServerFn({ method: "POST" }).handler(async (
   const found = await sql`select id from "user" where email = ${ADMIN_EMAIL}`;
   if (found[0]) {
     await sql`
-      insert into profiles (user_id, name, role, username)
+      insert into cd_usuarios (user_id, name, role, username)
       values (${found[0].id}, 'Administrador', 'superadmin', ${ADMIN_USERNAME})
       on conflict (user_id) do update set role = 'superadmin', username = ${ADMIN_USERNAME}
     `;
@@ -256,7 +256,7 @@ export const bootstrapAdmin = createServerFn({ method: "POST" }).handler(async (
     values (${String(id)}, 'credential', ${id}, ${hash}, ${now}, ${now})
   `;
   await sql`
-    insert into profiles (user_id, name, role, username)
+    insert into cd_usuarios (user_id, name, role, username)
     values (${id}, 'Administrador', 'admin', ${ADMIN_USERNAME})
     on conflict (user_id) do update set role = 'admin', username = ${ADMIN_USERNAME}
   `;
@@ -405,7 +405,7 @@ export const getEmpresa = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     await member(context.userId);
-    return mapEmpresa((await (await getSql())`select * from empresa where id = 1`)[0]);
+    return mapEmpresa((await (await getSql())`select * from cd_empresa where id = 1`)[0]);
   });
 const marcaVazia = () => ({
   nome: "",
@@ -440,7 +440,7 @@ export const getMarca = createServerFn({ method: "GET" }).handler(async () => {
       select nome, logo, logo_clara, cor, local, fundo_modo_login, fundo_modo_sistema,
              fundo_login, fundo_sistema, cor_fundo_login, cor_fundo_sistema,
              texto_login, subtitulo_login, cor_texto, cor_card, cor_menu, logo_posicao, nome_rodape, login_lado, favicon, logo_menu, logo_login, logo_sistema, titulo_aba
-      from empresa where id = 1
+      from cd_empresa where id = 1
     `
     )[0];
     return {
@@ -533,7 +533,7 @@ export const saveEmpresa = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
     await (await getSql())`
-      insert into empresa (
+      insert into cd_empresa (
         id, nome, cnpj, telefone, email, local, ie, im, crt, cep, logradouro, numero_end,
         bairro, municipio, uf, codigo_municipio, ambiente, serie_nfe, codigo_servico, aliquota_iss,
         logo, logo_clara, cor, fundo_modo_login, fundo_modo_sistema, fundo_login, fundo_sistema,
@@ -599,14 +599,14 @@ export const listClientes = createServerFn({ method: "GET" })
     exigirAlgum(await member(context.userId), ["clientes", "orcamentos"]);
     const rows = await (await getSql())`
       select id, nome, documento, telefone, email, endereco, cep, numero, bairro, municipio, uf
-      from clientes order by nome
+      from cd_clientes order by nome
     `;
     // rev.44: o código (id) vai como texto, igual aos produtos; com número o seletor
     // "Cliente cadastrado" do orçamento não encontrava o cliente escolhido.
     return rows.map((row) => ({ ...row, id: String(row.id) }));
   });
 async function exigirEmpresa(sql) {
-  const rows = await sql`select nome from empresa where id = 1`;
+  const rows = await sql`select nome from cd_empresa where id = 1`;
   if (!String(rows[0]?.nome ?? "").trim())
     throw new Error("Cadastre a empresa em Minha empresa antes de continuar.");
 }
@@ -641,7 +641,7 @@ export const saveCliente = createServerFn({ method: "POST" })
     await exigirEmpresa(sql);
     if (data.id) {
       await sql`
-        update clientes set
+        update cd_clientes set
           nome = ${data.nome},
           documento = ${data.documento},
           telefone = ${data.telefone},
@@ -657,7 +657,7 @@ export const saveCliente = createServerFn({ method: "POST" })
       return data;
     }
     const created = await sql`
-      insert into clientes (nome, documento, telefone, email, endereco, cep, numero, bairro, municipio, uf, created_by)
+      insert into cd_clientes (nome, documento, telefone, email, endereco, cep, numero, bairro, municipio, uf, created_by)
       values (
         ${data.nome}, ${data.documento}, ${data.telefone}, ${data.email}, ${data.endereco},
         ${data.cep}, ${data.numero}, ${data.bairro}, ${data.municipio}, ${data.uf}, ${context.userId}
@@ -675,7 +675,7 @@ export const deleteCliente = createServerFn({ method: "POST" })
   .handler(async ({ context, data: id }) => {
     exigir(await member(context.userId), "clientes_editar");
     if (!id) return { ok: false };
-    await (await getSql())`delete from clientes where id = ${id}`;
+    await (await getSql())`delete from cd_clientes where id = ${id}`;
     return { ok: true };
   });
 export const listProdutos = createServerFn({ method: "GET" })
@@ -686,7 +686,7 @@ export const listProdutos = createServerFn({ method: "GET" })
       await (await getSql())`
       select id, descricao, valor, unidade, tipo, ncm, cfop, cst,
              controla_estoque, estoque_minimo, estoque_saldo, custo_medio
-      from produtos order by descricao
+      from cd_produtos order by descricao
     `
     ).map((row) => ({
       id: String(row.id),
@@ -730,7 +730,7 @@ export const saveProduto = createServerFn({ method: "POST" })
     await exigirEmpresa(sql);
     if (data.id) {
       await sql`
-        update produtos set
+        update cd_produtos set
           descricao = ${data.descricao},
           valor = ${data.valor},
           unidade = ${data.unidade},
@@ -745,7 +745,7 @@ export const saveProduto = createServerFn({ method: "POST" })
       return data;
     }
     const created = await sql`
-      insert into produtos (descricao, valor, unidade, tipo, ncm, cfop, cst, controla_estoque, estoque_minimo, created_by)
+      insert into cd_produtos (descricao, valor, unidade, tipo, ncm, cfop, cst, controla_estoque, estoque_minimo, created_by)
       values (${data.descricao}, ${data.valor}, ${data.unidade}, ${data.tipo}, ${data.ncm}, ${data.cfop}, ${data.cst},
               ${data.controlaEstoque}, ${data.estoqueMinimo}, ${context.userId})
       returning id
@@ -763,9 +763,9 @@ export const deleteProduto = createServerFn({ method: "POST" })
     if (!id) return { ok: false };
     const sql = await getSql();
     // rev.55: produto com histórico de estoque não pode ser apagado (o histórico ficaria sem produto)
-    const movs = await sql`select 1 from estoque_movimentos where produto_id = ${id} limit 1`;
+    const movs = await sql`select 1 from cd_estoque_movimentos where produto_id = ${id} limit 1`;
     if (movs[0]) throw new Error("Este produto já tem movimentação de estoque e não pode ser excluído.");
-    await sql`delete from produtos where id = ${id}`;
+    await sql`delete from cd_produtos where id = ${id}`;
     return { ok: true };
   });
 function readOrcInput(input, requireId) {
@@ -806,7 +806,7 @@ function readOrcInput(input, requireId) {
 // Roda sempre que a lista de orçamentos, o painel ou os relatórios são abertos.
 async function cancelarVencidos(sql) {
   await sql`
-    update orcamentos set status = 'cancelado', updated_at = now()
+    update cd_orcamentos set status = 'cancelado', updated_at = now()
     where status = 'pendente'
       and data + validade < (now() at time zone 'America/Sao_Paulo')::date
   `;
@@ -820,16 +820,16 @@ export const listOrcamentos = createServerFn({ method: "GET" })
     await cancelarVencidos(sql);
     return (
       ehDono(who.role)
-        ? await sql`select * from orcamentos order by data desc, seq desc`
+        ? await sql`select * from cd_orcamentos order by data desc, seq desc`
         : who.grupoId
           ? await sql`
-            select o.* from orcamentos o
-            join profiles p on p.user_id = o.created_by
+            select o.* from cd_orcamentos o
+            join cd_usuarios p on p.user_id = o.created_by
             where p.grupo_id = ${who.grupoId}
             order by o.data desc, o.seq desc
           `
           : await sql`
-            select * from orcamentos where created_by = ${who.userId} order by data desc, seq desc
+            select * from cd_orcamentos where created_by = ${who.userId} order by data desc, seq desc
           `
     ).map(mapOrc);
   });
@@ -844,9 +844,9 @@ export const dadosRelatorio = createServerFn({ method: "GET" })
     const rows = await sql`
       select o.*, coalesce(p.name, '') as vendedor_nome, coalesce(g.nome, '') as grupo_nome,
              p.grupo_id as vendedor_grupo
-      from orcamentos o
-      left join profiles p on p.user_id = o.created_by
-      left join grupos g on g.id = p.grupo_id
+      from cd_orcamentos o
+      left join cd_usuarios p on p.user_id = o.created_by
+      left join cd_perfis g on g.id = p.grupo_id
       order by o.data desc, o.seq desc
     `;
     const visiveis = ehDono(who.role)
@@ -870,7 +870,7 @@ const fmtQtd = (valor) => Number(valor).toLocaleString("pt-BR", { maximumFractio
 
 async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido, usuarioId) {
   const produtos = await sql`
-    select id, descricao, controla_estoque from produtos where tipo = 'produto'
+    select id, descricao, controla_estoque from cd_produtos where tipo = 'produto'
   `;
   const porId = new Map(produtos.map((p) => [String(p.id), p]));
   const porNome = new Map(produtos.map((p) => [String(p.descricao).trim().toLowerCase(), p]));
@@ -887,7 +887,7 @@ async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido,
   const baixado = new Map(
     (
       await sql`
-        select produto_id, -sum(quantidade) as qtd from estoque_movimentos
+        select produto_id, -sum(quantidade) as qtd from cd_estoque_movimentos
         where orcamento_id = ${orcamentoId} and tipo in ('venda', 'estorno_venda')
         group by produto_id
       `
@@ -903,7 +903,7 @@ async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido,
   if (!mudancas.length) return;
   // trava as linhas dos produtos envolvidos até o fim da transação (duas vendas ao mesmo tempo)
   const atuais = await sql.query(
-    "select id, descricao, unidade, estoque_saldo, custo_medio from produtos where id = any($1::int[]) for update",
+    "select id, descricao, unidade, estoque_saldo, custo_medio from cd_produtos where id = any($1::int[]) for update",
     [mudancas.map((m) => Number(m.id))],
   );
   const saldo = new Map(atuais.map((p) => [String(p.id), p]));
@@ -919,10 +919,10 @@ async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido,
     const p = saldo.get(m.id);
     if (!p) continue;
     const atualizado = await sql`
-      update produtos set estoque_saldo = estoque_saldo - ${m.diferenca} where id = ${m.id} returning estoque_saldo
+      update cd_produtos set estoque_saldo = estoque_saldo - ${m.diferenca} where id = ${m.id} returning estoque_saldo
     `;
     await sql`
-      insert into estoque_movimentos
+      insert into cd_estoque_movimentos
         (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo, orcamento_id, usuario_id)
       values (${m.id}, ${m.diferenca > 0 ? "venda" : "estorno_venda"}, ${-m.diferenca}, ${atualizado[0].estoque_saldo},
               ${num(p.custo_medio)}, ${m.diferenca > 0 ? `Venda ${numero}` : `Estorno da venda ${numero}`},
@@ -933,7 +933,7 @@ async function sincronizarEstoqueVenda(sql, orcamentoId, numero, itens, vendido,
 
 async function notasAtivas(sql, orcamentoId) {
   const rows = await sql`
-    select tipo, numero from notas_fiscais where orcamento_id = ${String(orcamentoId)} and status = 'autorizada'
+    select tipo, numero from cd_notas_fiscais where orcamento_id = ${String(orcamentoId)} and status = 'autorizada'
   `;
   return rows.map((row) => `${row.tipo === "nfe" ? "NF-e" : "NFS-e"} ${row.numero}`);
 }
@@ -949,7 +949,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
     const itens = JSON.stringify(data.itens);
     if (data.id) {
       await exigirOrcamento(who, data.id);
-      const current = await sql`select id, numero, status from orcamentos where id = ${data.id}`;
+      const current = await sql`select id, numero, status from cd_orcamentos where id = ${data.id}`;
       if (!current[0]) throw new Error("Orçamento não encontrado.");
       // rev.55: venda com nota autorizada não sai do status Venda (cancele a nota antes)
       if (current[0].status === "venda" && data.status !== "venda") {
@@ -959,7 +959,7 @@ export const saveOrcamento = createServerFn({ method: "POST" })
       }
       await emTransacao(async (sql) => {
         await sql`
-        update orcamentos set
+        update cd_orcamentos set
           data = ${data.data},
           validade = ${data.validade},
           status = ${data.status},
@@ -995,13 +995,13 @@ export const saveOrcamento = createServerFn({ method: "POST" })
         numero: current[0].numero,
       };
     }
-    const seqRow = await sql`select coalesce(max(seq), 0)::int + 1 as n from orcamentos`;
+    const seqRow = await sql`select coalesce(max(seq), 0)::int + 1 as n from cd_orcamentos`;
     const seq = num(seqRow[0]?.n) || 1;
     const year = data.data.slice(0, 4);
     const numero = `${String(seq).padStart(3, "0")}/${year}`;
     const created = await emTransacao(async (sql) => {
       const criado = await sql`
-      insert into orcamentos (
+      insert into cd_orcamentos (
         seq, numero, data, validade, status,
         cliente_nome, cliente_doc, cliente_telefone, cliente_email, cliente_endereco,
         itens, desconto, desconto_pct, imposto, pagamento, pag_status, valor_pago,
@@ -1039,7 +1039,7 @@ export const assignOsNumero = createServerFn({ method: "POST" })
     const sql = await getSql();
     await exigirOrcamento(who, id);
     const rows = await sql`
-      select os_numero, os_seq, data::text as data from orcamentos where id = ${id}
+      select os_numero, os_seq, data::text as data from cd_orcamentos where id = ${id}
     `;
     if (!rows[0]) throw new Error("Orçamento não encontrado.");
     if (rows[0].os_numero)
@@ -1047,17 +1047,17 @@ export const assignOsNumero = createServerFn({ method: "POST" })
         osNumero: rows[0].os_numero,
         osSeq: num(rows[0].os_seq),
       };
-    const seqRow = await sql`select coalesce(max(os_seq), 0)::int + 1 as n from orcamentos`;
+    const seqRow = await sql`select coalesce(max(os_seq), 0)::int + 1 as n from cd_orcamentos`;
     const osSeq = num(seqRow[0]?.n) || 1;
     const year = String(rows[0].data).slice(0, 4);
     const osNumero = `OS ${String(osSeq).padStart(3, "0")}/${year}`;
     await sql`
-      update orcamentos
+      update cd_orcamentos
       set os_seq = ${osSeq}, os_numero = ${osNumero}, updated_at = now()
       where id = ${id} and coalesce(os_numero, '') = ''
     `;
     const again = await sql`
-      select os_numero, os_seq from orcamentos where id = ${id}
+      select os_numero, os_seq from cd_orcamentos where id = ${id}
     `;
     return {
       osNumero: again[0]?.os_numero || osNumero,
@@ -1077,10 +1077,10 @@ export const deleteOrcamento = createServerFn({ method: "POST" })
     const ativas = await notasAtivas(sql, id);
     if (ativas.length)
       throw new Error(`Cancele antes a ${ativas.join(" e a ")} para excluir este orçamento.`);
-    const atual = await sql`select numero from orcamentos where id = ${id}`;
+    const atual = await sql`select numero from cd_orcamentos where id = ${id}`;
     await emTransacao(async (sql) => {
       await sincronizarEstoqueVenda(sql, id, atual[0]?.numero ?? "", [], false, context.userId);
-      await sql`delete from orcamentos where id = ${id}`;
+      await sql`delete from cd_orcamentos where id = ${id}`;
     });
     return { ok: true };
   });
@@ -1093,9 +1093,9 @@ export const listEquipe = createServerFn({ method: "GET" })
       select p.user_id, p.name, p.role, coalesce(p.username, split_part(u.email, '@', 1)) as username,
              p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes,
              p.sessao_minutos
-      from profiles p
+      from cd_usuarios p
       join "user" u on u.id = p.user_id
-      left join grupos g on g.id = p.grupo_id
+      left join cd_perfis g on g.id = p.grupo_id
       order by p.created_at
     `
     ).map((row) => ({
@@ -1136,13 +1136,13 @@ export const setRole = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
     const sql = await getSql();
-    if ((await sql`select role from profiles where user_id = ${data.userId}`)[0]?.role === "superadmin")
+    if ((await sql`select role from cd_usuarios where user_id = ${data.userId}`)[0]?.role === "superadmin")
       throw new Error("O administrador do sistema não muda de papel.");
     const adminId = await grupoAdminId(sql);
     if (data.role === "admin")
-      await sql`update profiles set role = 'admin', grupo_id = ${adminId || null} where user_id = ${data.userId}`;
+      await sql`update cd_usuarios set role = 'admin', grupo_id = ${adminId || null} where user_id = ${data.userId}`;
     else
-      await sql`update profiles set role = 'vendedor', grupo_id = case when grupo_id::text = ${adminId} then null else grupo_id end where user_id = ${data.userId}`;
+      await sql`update cd_usuarios set role = 'vendedor', grupo_id = case when grupo_id::text = ${adminId} then null else grupo_id end where user_id = ${data.userId}`;
     return { ok: true };
   });
 export const createVendedor = createServerFn({ method: "POST" })
@@ -1175,7 +1175,7 @@ export const createVendedor = createServerFn({ method: "POST" })
     if (
       (
         await sql`
-      select user_id from profiles where lower(username) = ${data.username}
+      select user_id from cd_usuarios where lower(username) = ${data.username}
     `
       )[0]
     )
@@ -1195,7 +1195,7 @@ export const createVendedor = createServerFn({ method: "POST" })
       values (${String(id)}, 'credential', ${id}, ${hash}, ${now}, ${now})
     `;
     await sql`
-      insert into profiles (user_id, name, role, username, trocar_senha, senha_expira, senha_em, grupo_id)
+      insert into cd_usuarios (user_id, name, role, username, trocar_senha, senha_expira, senha_em, grupo_id)
       values (${id}, ${data.name}, ${novoAdmin ? "admin" : "vendedor"}, ${data.username}, ${data.trocarSenha}, ${data.senhaExpira}, now(), ${data.grupoId || null})
     `;
     return { userId: String(id) };
@@ -1213,16 +1213,16 @@ export const setPermissoes = createServerFn({ method: "POST" })
   })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
-    await (await getSql())`update grupos set permissoes = ${data.permissoes} where id = ${data.grupoId}`;
+    await (await getSql())`update cd_perfis set permissoes = ${data.permissoes} where id = ${data.grupoId}`;
     return { ok: true };
   });
 async function gravarSenha(userId, password, trocar, expira) {
   const sql = await getSql();
   await sql`update account set password = ${await hashPassword(password)}, "updatedAt" = now() where "userId" = ${userId} and "providerId" = 'credential'`;
   if (expira === undefined)
-    await sql`update profiles set trocar_senha = ${trocar}, senha_em = now() where user_id = ${userId}`;
+    await sql`update cd_usuarios set trocar_senha = ${trocar}, senha_em = now() where user_id = ${userId}`;
   else
-    await sql`update profiles set trocar_senha = ${trocar}, senha_expira = ${expira}, senha_em = now() where user_id = ${userId}`;
+    await sql`update cd_usuarios set trocar_senha = ${trocar}, senha_expira = ${expira}, senha_em = now() where user_id = ${userId}`;
 }
 export const definirSenha = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -1279,7 +1279,7 @@ export const listGrupos = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const who = await exigirUsuarios(context.userId);
-    return (await (await getSql())`select id, nome, permissoes, sessao_minutos from grupos order by nome`)
+    return (await (await getSql())`select id, nome, permissoes, sessao_minutos from cd_perfis order by nome`)
       .filter((row) => who.role === "superadmin" || String(row.nome).trim().toLowerCase() !== GRUPO_ADMIN)
       .map((row) => ({
         id: String(row.id),
@@ -1306,7 +1306,7 @@ export const saveGrupo = createServerFn({ method: "POST" })
     const sql = await getSql();
     try {
       const created =
-        await sql`insert into grupos (nome, permissoes) values (${data.nome}, ${data.permissoes}) returning id`;
+        await sql`insert into cd_perfis (nome, permissoes) values (${data.nome}, ${data.permissoes}) returning id`;
       return {
         id: String(created[0].id),
         nome: data.nome,
@@ -1331,11 +1331,11 @@ export const setGrupo = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const who = await exigirUsuarios(context.userId);
     const sql = await getSql();
-    const alvo = await sql`select role from profiles where user_id = ${data.userId}`;
+    const alvo = await sql`select role from cd_usuarios where user_id = ${data.userId}`;
     if (!alvo[0]) throw new Error("Usuário não encontrado.");
     if (alvo[0].role === "superadmin") throw new Error("O administrador do sistema não entra em grupo.");
     if (data.grupoId) {
-      const grupo = await sql`select nome from grupos where id = ${data.grupoId}`;
+      const grupo = await sql`select nome from cd_perfis where id = ${data.grupoId}`;
       if (!grupo[0]) throw new Error("Grupo não encontrado.");
       if (grupo[0].nome.trim().toLowerCase() === "administradores")
         throw new Error("Esse grupo é só do administrador.");
@@ -1344,20 +1344,20 @@ export const setGrupo = createServerFn({ method: "POST" })
     const viraAdmin = Boolean(data.grupoId) && String(data.grupoId) === adminId;
     if ((viraAdmin || alvo[0].role === "admin") && who.role !== "superadmin")
       throw new Error("Só o administrador do sistema define quem é administrador.");
-    await sql`update profiles set grupo_id = ${data.grupoId || null}, role = ${viraAdmin ? "admin" : "vendedor"} where user_id = ${data.userId}`;
+    await sql`update cd_usuarios set grupo_id = ${data.grupoId || null}, role = ${viraAdmin ? "admin" : "vendedor"} where user_id = ${data.userId}`;
     return { ok: true };
   });
 async function protegerConta(actorId, userId) {
   if (actorId === userId) throw new Error("Você não pode alterar a própria conta por aqui.");
   const sql = await getSql();
-  const ator = await sql`select role from profiles where user_id = ${actorId}`;
-  const alvo = await sql`select role from profiles where user_id = ${userId}`;
+  const ator = await sql`select role from cd_usuarios where user_id = ${actorId}`;
+  const alvo = await sql`select role from cd_usuarios where user_id = ${userId}`;
   if (alvo[0]?.role === "superadmin")
     throw new Error("O administrador do sistema não pode ser alterado por aqui.");
   if (alvo[0]?.role === "admin" && ator[0]?.role !== "superadmin")
     throw new Error("Só o administrador do sistema altera outro administrador.");
   const donos =
-    await sql`select count(*)::int as n from profiles where role = 'superadmin' and ativo = true and user_id <> ${userId}`;
+    await sql`select count(*)::int as n from cd_usuarios where role = 'superadmin' and ativo = true and user_id <> ${userId}`;
   if (alvo[0]?.role === "superadmin" && num(donos[0]?.n) === 0)
     throw new Error("Deixe pelo menos um administrador do sistema ativo.");
 }
@@ -1376,7 +1376,7 @@ export const setAtivo = createServerFn({ method: "POST" })
     const who = await exigirUsuarios(context.userId);
     if (!data.ativo) await protegerConta(who.userId, data.userId);
     const sql = await getSql();
-    await sql`update profiles set ativo = ${data.ativo} where user_id = ${data.userId}`;
+    await sql`update cd_usuarios set ativo = ${data.ativo} where user_id = ${data.userId}`;
     if (!data.ativo) await sql`delete from session where "userId" = ${data.userId}`;
     return { ok: true };
   });
@@ -1392,7 +1392,7 @@ export const deleteUsuario = createServerFn({ method: "POST" })
     const sql = await getSql();
     await sql`delete from session where "userId" = ${userId}`;
     await sql`delete from account where "userId" = ${userId}`;
-    await sql`delete from profiles where user_id = ${userId}`;
+    await sql`delete from cd_usuarios where user_id = ${userId}`;
     await sql`delete from "user" where id = ${userId}`;
     return { ok: true };
   });
@@ -1402,7 +1402,7 @@ export const findLoginEmail = createServerFn({ method: "POST" })
     const sql = await getSql();
     const rows = await sql`
       select u.email
-      from profiles p
+      from cd_usuarios p
       join "user" u on u.id = p.user_id
       where lower(p.username) = ${username}
     `;
@@ -1410,7 +1410,7 @@ export const findLoginEmail = createServerFn({ method: "POST" })
     if (
       (
         await sql`
-      select p.ativo from profiles p join "user" u on u.id = p.user_id where u.email = ${rows[0].email}
+      select p.ativo from cd_usuarios p join "user" u on u.id = p.user_id where u.email = ${rows[0].email}
     `
       )[0]?.ativo === false
     )
@@ -1468,7 +1468,7 @@ export const listTemas = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     if (!ehDono((await member(context.userId)).role))
       throw new Error("Seu usuário não tem acesso a esta ação.");
-    return (await (await getSql())`select id, nome, dados from temas order by nome`).map((row) => ({
+    return (await (await getSql())`select id, nome, dados from cd_temas order by nome`).map((row) => ({
       id: String(row.id),
       nome: row.nome,
       dados: temaVisual(JSON.parse(row.dados || "{}")),
@@ -1492,11 +1492,11 @@ export const saveTema = createServerFn({ method: "POST" })
     await exigirSuper(context.userId);
     const sql = await getSql();
     // rev.46: com id = editar o tema (pode trocar o nome); sem id = tema novo
-    const outro = await sql`select id from temas where upper(nome) = ${data.nome}`;
+    const outro = await sql`select id from cd_temas where upper(nome) = ${data.nome}`;
     if (outro[0] && String(outro[0].id) !== data.id) throw new Error("Já existe um tema com esse nome.");
     const rows = data.id
-      ? await sql`update temas set nome = ${data.nome}, dados = ${data.dados} where id = ${data.id} returning id`
-      : await sql`insert into temas (nome, dados) values (${data.nome}, ${data.dados}) returning id`;
+      ? await sql`update cd_temas set nome = ${data.nome}, dados = ${data.dados} where id = ${data.id} returning id`
+      : await sql`insert into cd_temas (nome, dados) values (${data.nome}, ${data.dados}) returning id`;
     if (!rows[0]) throw new Error("Tema não encontrado.");
     return {
       id: String(rows[0].id),
@@ -1512,7 +1512,7 @@ export const deleteTema = createServerFn({ method: "POST" })
   })
   .handler(async ({ context, data }) => {
     await exigirSuper(context.userId);
-    await (await getSql())`delete from temas where id = ${data.id}`;
+    await (await getSql())`delete from cd_temas where id = ${data.id}`;
     return { ok: true };
   });
 export const usarTema = createServerFn({ method: "POST" })
@@ -1526,11 +1526,11 @@ export const usarTema = createServerFn({ method: "POST" })
     if (!ehDono((await member(context.userId)).role))
       throw new Error("Seu usuário não tem acesso a esta ação.");
     const sql = await getSql();
-    const rows = await sql`select dados from temas where id = ${data.id}`;
+    const rows = await sql`select dados from cd_temas where id = ${data.id}`;
     if (!rows[0]) throw new Error("Tema não encontrado.");
     const tema = temaVisual(JSON.parse(rows[0].dados || "{}"));
     await sql`
-      update empresa set
+      update cd_empresa set
         cor = ${tema.cor},
         cor_texto = ${tema.corTexto},
         cor_card = ${tema.corCard},
@@ -1574,7 +1574,7 @@ export const usarModelo = createServerFn({ method: "POST" })
     if (!ehDono((await member(context.userId)).role))
       throw new Error("Seu usuário não tem acesso a esta ação.");
     await (await getSql())`
-      update empresa set
+      update cd_empresa set
         cor = ${data.cor},
         cor_texto = ${data.corTexto},
         cor_card = ${data.corCard},
@@ -1594,7 +1594,7 @@ export const getTempoSessao = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     await exigirSuper(context.userId);
-    const rows = await (await getSql())`select sessao_minutos from empresa where id = 1`;
+    const rows = await (await getSql())`select sessao_minutos from cd_empresa where id = 1`;
     return { sistema: Number(rows[0]?.sessao_minutos ?? 0) };
   });
 export const setTempoSessao = createServerFn({ method: "POST" })
@@ -1611,14 +1611,14 @@ export const setTempoSessao = createServerFn({ method: "POST" })
     await exigirSuper(context.userId);
     const sql = await getSql();
     if (data.alvo === "sistema") {
-      await sql`update empresa set sessao_minutos = ${data.minutos} where id = 1`;
+      await sql`update cd_empresa set sessao_minutos = ${data.minutos} where id = 1`;
     } else if (data.alvo === "grupo") {
       const feito =
-        await sql`update grupos set sessao_minutos = ${data.minutos} where id = ${data.id} returning id`;
+        await sql`update cd_perfis set sessao_minutos = ${data.minutos} where id = ${data.id} returning id`;
       if (!feito[0]) throw new Error("Grupo não encontrado.");
     } else {
       const feito =
-        await sql`update profiles set sessao_minutos = ${data.minutos} where user_id = ${data.id} returning user_id`;
+        await sql`update cd_usuarios set sessao_minutos = ${data.minutos} where user_id = ${data.id} returning user_id`;
       if (!feito[0]) throw new Error("Usuário não encontrado.");
     }
     return { ok: true };
@@ -1653,7 +1653,7 @@ export const listEstoque = createServerFn({ method: "GET" })
     exigir(await member(context.userId), "estoque");
     const rows = await (await getSql())`
       select id, descricao, unidade, valor, estoque_saldo, estoque_minimo, custo_medio
-      from produtos where tipo = 'produto' and controla_estoque
+      from cd_produtos where tipo = 'produto' and controla_estoque
       order by descricao
     `;
     const itens = rows.map((row) => {
@@ -1708,7 +1708,7 @@ export const movimentarEstoque = createServerFn({ method: "POST" })
       const atual = (
         await sql`
           select id, descricao, unidade, estoque_saldo, custo_medio, controla_estoque, tipo
-          from produtos where id = ${data.produtoId} for update
+          from cd_produtos where id = ${data.produtoId} for update
         `
       )[0];
       if (!atual || atual.tipo !== "produto" || !atual.controla_estoque)
@@ -1735,11 +1735,11 @@ export const movimentarEstoque = createServerFn({ method: "POST" })
         if (variacao === 0) throw new Error("O saldo contado é igual ao saldo atual; nada a ajustar.");
       }
       const novo = await sql`
-        update produtos set estoque_saldo = estoque_saldo + ${variacao}, custo_medio = ${novoCusto}
+        update cd_produtos set estoque_saldo = estoque_saldo + ${variacao}, custo_medio = ${novoCusto}
         where id = ${data.produtoId} returning estoque_saldo
       `;
       await sql`
-        insert into estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo, usuario_id)
+        insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo, usuario_id)
         values (${data.produtoId}, ${data.tipo}, ${variacao}, ${novo[0].estoque_saldo},
                 ${data.tipo === "entrada" && data.custoUnitario > 0 ? data.custoUnitario : custo},
                 ${data.motivo || (data.tipo === "entrada" ? "Entrada manual" : "")}, ${String(context.userId)})
@@ -1766,10 +1766,10 @@ export const listMovimentos = createServerFn({ method: "GET" })
       select m.id, m.created_at, m.tipo, m.quantidade, m.saldo_apos, m.custo_unitario, m.motivo,
              m.orcamento_id, m.nota_entrada, p.descricao, p.unidade, o.numero as orcamento_numero,
              coalesce(pr.name, '') as usuario
-      from estoque_movimentos m
-      join produtos p on p.id = m.produto_id
-      left join orcamentos o on o.id = m.orcamento_id
-      left join profiles pr on pr.user_id::text = m.usuario_id
+      from cd_estoque_movimentos m
+      join cd_produtos p on p.id = m.produto_id
+      left join cd_orcamentos o on o.id = m.orcamento_id
+      left join cd_usuarios pr on pr.user_id::text = m.usuario_id
       where (${data.produtoId} = '' or m.produto_id::text = ${data.produtoId})
         and (${data.tipo} = '' or m.tipo = ${data.tipo})
         and (${data.de} = '' or m.created_at >= ${data.de || "1900-01-01"}::date)
@@ -1899,7 +1899,7 @@ async function entradaDuplicada(sql, chave) {
   if (!chave) return null;
   return (
     await sql`
-      select id, numero, created_at from notas_entrada
+      select id, numero, created_at from cd_nfe_entrada
       where chave = ${chave} and status = 'lancada' limit 1
     `
   )[0];
@@ -1925,17 +1925,17 @@ export const lerXmlEntrada = createServerFn({ method: "POST" })
     if (!nota.situacao) avisos.push("O XML não tem o protocolo de autorização da SEFAZ.");
     else if (!["100", "150"].includes(nota.situacao))
       avisos.push(`Situação da nota na SEFAZ: ${nota.situacao} - ${nota.motivoSituacao}.`);
-    const empresa = so((await sql`select cnpj from empresa where id = 1`)[0]?.cnpj);
+    const empresa = so((await sql`select cnpj from cd_empresa where id = 1`)[0]?.cnpj);
     if (empresa && nota.destinatarioDoc && empresa !== nota.destinatarioDoc)
       avisos.push("Esta nota não foi emitida para o CNPJ da sua empresa (Minha empresa).");
     // sugere o vínculo: 1º pelo código do fornecedor já usado antes, 2º pela mesma descrição
     const mapa = await sql`
-      select pf.codigo, pf.produto_id::text as produto_id, pf.fator from produtos_fornecedor pf
-      join produtos p on p.id = pf.produto_id and p.tipo = 'produto'
+      select pf.codigo, pf.produto_id::text as produto_id, pf.fator from cd_produtos_fornecedor pf
+      join cd_produtos p on p.id = pf.produto_id and p.tipo = 'produto'
       where pf.fornecedor_cnpj = ${nota.fornecedorCnpj}
     `;
     const porCodigo = new Map(mapa.map((row) => [row.codigo, row]));
-    const produtos = await sql`select id::text as id, descricao from produtos where tipo = 'produto'`;
+    const produtos = await sql`select id::text as id, descricao from cd_produtos where tipo = 'produto'`;
     const porDescricao = new Map(produtos.map((row) => [String(row.descricao).trim().toUpperCase(), row.id]));
     return {
       ...nota,
@@ -2033,7 +2033,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
         const itensSalvos = [];
         const nota = (
           await sql`
-            insert into notas_entrada (chave, numero, serie, emissao, fornecedor_nome, fornecedor_cnpj,
+            insert into cd_nfe_entrada (chave, numero, serie, emissao, fornecedor_nome, fornecedor_cnpj,
               valor_total, origem, xml, usuario_id)
             values (${cab.chave}, ${cab.numero}, ${cab.serie}, ${cab.emissao || null}, ${cab.fornecedorNome},
               ${cab.fornecedorCnpj}, ${cab.valorTotal}, ${data.origem}, ${data.xml || null}, ${who.userId})
@@ -2046,13 +2046,13 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
           let produtoId = item.produtoId;
           if (produtoId) {
             const atual = (
-              await sql`select id, tipo, descricao from produtos where id = ${produtoId} for update`
+              await sql`select id, tipo, descricao from cd_produtos where id = ${produtoId} for update`
             )[0];
             if (!atual) throw new Error(`Produto ${item.descricao} não encontrado no Catálogo.`);
             if (atual.tipo !== "produto")
               throw new Error(`${atual.descricao} é um serviço e não pode receber entrada de estoque.`);
             await sql`
-              update produtos set controla_estoque = true,
+              update cd_produtos set controla_estoque = true,
                 valor = case when ${item.precoVenda} > 0 then ${item.precoVenda} else valor end
               where id = ${produtoId}
             `;
@@ -2060,7 +2060,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
             produtoId = String(
               (
                 await sql`
-                  insert into produtos (descricao, valor, unidade, tipo, ncm, cfop, cst, controla_estoque,
+                  insert into cd_produtos (descricao, valor, unidade, tipo, ncm, cfop, cst, controla_estoque,
                     estoque_minimo, created_by)
                   values (${item.descricao}, ${item.precoVenda}, ${item.unidade}, 'produto', ${item.ncm},
                     '5102', '102', true, 0, ${who.userId})
@@ -2071,24 +2071,24 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
             novos += 1;
           }
           const p = (
-            await sql`select estoque_saldo, custo_medio, descricao from produtos where id = ${produtoId} for update`
+            await sql`select estoque_saldo, custo_medio, descricao from cd_produtos where id = ${produtoId} for update`
           )[0];
           const saldo = Math.max(0, num(p.estoque_saldo));
           const novoCusto =
             (saldo * num(p.custo_medio) + item.quantidade * custo) / (saldo + item.quantidade);
           const novo = await sql`
-            update produtos set estoque_saldo = estoque_saldo + ${item.quantidade}, custo_medio = ${novoCusto}
+            update cd_produtos set estoque_saldo = estoque_saldo + ${item.quantidade}, custo_medio = ${novoCusto}
             where id = ${produtoId} returning estoque_saldo
           `;
           await sql`
-            insert into estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo,
+            insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, custo_unitario, motivo,
               nota_entrada, nota_entrada_id, usuario_id)
             values (${produtoId}, 'entrada_nfe', ${item.quantidade}, ${novo[0].estoque_saldo}, ${custo},
               ${`NF-e ${rotulo} · ${cab.fornecedorNome}`.slice(0, 240)}, ${rotulo}, ${nota.id}, ${who.userId})
           `;
           if (cab.fornecedorCnpj && item.codigo)
             await sql`
-              insert into produtos_fornecedor (fornecedor_cnpj, codigo, produto_id, fator)
+              insert into cd_produtos_fornecedor (fornecedor_cnpj, codigo, produto_id, fator)
               values (${cab.fornecedorCnpj}, ${item.codigo}, ${produtoId},
                 ${item.quantidadeNota > 0 ? item.quantidade / item.quantidadeNota : 1})
               on conflict (fornecedor_cnpj, codigo)
@@ -2096,7 +2096,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
             `;
           itensSalvos.push({ ...item, produtoId, produto: p.descricao, custoUnitario: custo });
         }
-        await sql`update notas_entrada set itens = ${JSON.stringify(itensSalvos)}::jsonb where id = ${nota.id}`;
+        await sql`update cd_nfe_entrada set itens = ${JSON.stringify(itensSalvos)}::jsonb where id = ${nota.id}`;
         return { id: nota.id, itens: itensSalvos.length, novos };
       });
     } catch (err) {
@@ -2114,8 +2114,8 @@ export const listEntradas = createServerFn({ method: "GET" })
       select n.id, n.chave, n.numero, n.serie, n.emissao::text as emissao, n.fornecedor_nome, n.fornecedor_cnpj,
              n.valor_total, n.origem, n.status, n.motivo_estorno, n.created_at, n.itens,
              (n.xml is not null) as tem_xml, coalesce(pr.name, '') as usuario
-      from notas_entrada n
-      left join profiles pr on pr.user_id::text = n.usuario_id
+      from cd_nfe_entrada n
+      left join cd_usuarios pr on pr.user_id::text = n.usuario_id
       order by n.id desc
       limit 300
     `;
@@ -2151,7 +2151,7 @@ export const baixarXmlEntrada = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     exigir(await member(context.userId), "entrada_nfe");
     const sql = await getSql();
-    const row = (await sql`select chave, numero, xml from notas_entrada where id = ${data.id}`)[0];
+    const row = (await sql`select chave, numero, xml from cd_nfe_entrada where id = ${data.id}`)[0];
     if (!row?.xml) throw new Error("Esta entrada não tem XML (lançamento manual).");
     return { nome: `NFe-entrada-${row.chave || row.numero}.xml`, xml: row.xml };
   });
@@ -2167,18 +2167,18 @@ export const estornarEntrada = createServerFn({ method: "POST" })
     const who = await member(context.userId);
     exigir(who, "entrada_nfe");
     return emTransacao(async (sql) => {
-      const nota = (await sql`select * from notas_entrada where id = ${data.id} for update`)[0];
+      const nota = (await sql`select * from cd_nfe_entrada where id = ${data.id} for update`)[0];
       if (!nota) throw new Error("Entrada não encontrada.");
       if (nota.status !== "lancada") throw new Error("Esta entrada já foi estornada.");
       const rotulo = nota.serie ? `${nota.numero}/${nota.serie}` : nota.numero;
       const movs = await sql`
-        select produto_id, sum(quantidade) as quantidade from estoque_movimentos
+        select produto_id, sum(quantidade) as quantidade from cd_estoque_movimentos
         where nota_entrada_id = ${data.id} and tipo = 'entrada_nfe'
         group by produto_id
       `;
       for (const mov of movs) {
         const p = (
-          await sql`select descricao, unidade, estoque_saldo from produtos where id = ${mov.produto_id} for update`
+          await sql`select descricao, unidade, estoque_saldo from cd_produtos where id = ${mov.produto_id} for update`
         )[0];
         if (!p) continue;
         const qtd = num(mov.quantidade);
@@ -2187,18 +2187,18 @@ export const estornarEntrada = createServerFn({ method: "POST" })
             `Não dá para estornar: parte de ${p.descricao} já saiu do estoque (em estoque: ${fmtQtd(num(p.estoque_saldo))} ${p.unidade}, a nota lançou ${fmtQtd(qtd)}).`,
           );
         const novo = await sql`
-          update produtos set estoque_saldo = estoque_saldo - ${qtd} where id = ${mov.produto_id}
+          update cd_produtos set estoque_saldo = estoque_saldo - ${qtd} where id = ${mov.produto_id}
           returning estoque_saldo
         `;
         await sql`
-          insert into estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, motivo, nota_entrada,
+          insert into cd_estoque_movimentos (produto_id, tipo, quantidade, saldo_apos, motivo, nota_entrada,
             nota_entrada_id, usuario_id)
           values (${mov.produto_id}, 'estorno_nfe', ${-qtd}, ${novo[0].estoque_saldo},
             ${`Estorno da NF-e ${rotulo}: ${data.motivo}`.slice(0, 240)}, ${rotulo}, ${data.id}, ${who.userId})
         `;
       }
       await sql`
-        update notas_entrada set status = 'estornada', motivo_estorno = ${data.motivo}, estornada_em = now()
+        update cd_nfe_entrada set status = 'estornada', motivo_estorno = ${data.motivo}, estornada_em = now()
         where id = ${data.id}
       `;
       return { ok: true };
@@ -2271,7 +2271,7 @@ export const saveEmailConfig = createServerFn({ method: "POST" })
       data.usuario !== atual.usuario;
     const sql = await getSql();
     await sql`
-      update empresa set smtp_host = ${data.host}, smtp_porta = ${data.porta}, smtp_seguranca = ${data.seguranca},
+      update cd_empresa set smtp_host = ${data.host}, smtp_porta = ${data.porta}, smtp_seguranca = ${data.seguranca},
         smtp_usuario = ${data.usuario}, smtp_senha = ${senha}, smtp_remetente_nome = ${data.remetenteNome},
         smtp_remetente_email = ${data.remetenteEmail},
         smtp_testado_em = case when ${mudou} then null else smtp_testado_em end
@@ -2313,7 +2313,7 @@ export const testarEmail = createServerFn({ method: "POST" })
       (!data.form.senha || data.form.senha === decifrarSenha(atual.senhaCifrada));
     if (igual) {
       const sql = await getSql();
-      await sql`update empresa set smtp_testado_em = now() where id = 1`;
+      await sql`update cd_empresa set smtp_testado_em = now() where id = 1`;
     }
     return { ok: true, salvo: igual };
   });
@@ -2325,7 +2325,7 @@ export const listCatalogo = createServerFn({ method: "GET" })
     exigirAlgum(await member(context.userId), ["produtos", "orcamentos"]);
     const rows = await (await getSql())`
       select id, descricao, valor, unidade, tipo, controla_estoque, estoque_minimo, estoque_saldo
-      from produtos order by descricao
+      from cd_produtos order by descricao
     `;
     return rows.map((row) => {
       const produto = row.tipo === "produto";

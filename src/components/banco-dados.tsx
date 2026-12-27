@@ -20,11 +20,11 @@ const MODOS = {
   "": { titulo: "Não configurado", texto: "" },
 };
 const NOMES = {
-  clientes: "Clientes",
-  produtos: "Produtos/serviços",
-  orcamentos: "Orçamentos",
-  notas_fiscais: "Notas fiscais",
-  estoque_movimentos: "Movimentos de estoque",
+  cd_clientes: "Clientes",
+  cd_produtos: "Produtos/serviços",
+  cd_orcamentos: "Orçamentos",
+  cd_notas_fiscais: "Notas fiscais",
+  cd_estoque_movimentos: "Movimentos de estoque",
   user: "Usuários",
 };
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");

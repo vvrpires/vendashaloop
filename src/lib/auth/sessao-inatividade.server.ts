@@ -19,9 +19,9 @@ export async function sessaoAtiva(sessionId: string, tocar: boolean): Promise<bo
       select coalesce(p.sessao_minutos, g.sessao_minutos, e.sessao_minutos, 0) as limite,
              extract(epoch from (now() - s.ultima_atividade)) as parado
       from "session" s
-      left join profiles p on p.user_id = s."userId"
-      left join grupos g on g.id = p.grupo_id
-      left join empresa e on e.id = 1
+      left join cd_usuarios p on p.user_id = s."userId"
+      left join cd_perfis g on g.id = p.grupo_id
+      left join cd_empresa e on e.id = 1
       where s.id = ${sessionId}
     `;
     linha = rows[0];

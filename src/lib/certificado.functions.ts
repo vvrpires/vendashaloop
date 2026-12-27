@@ -14,7 +14,9 @@ export function certificadoAusente() {
   return "Envie o certificado A1 em Minha empresa.";
 }
 async function exigirAdmin(userId) {
-  if ((await (await getSql())`select role from profiles where user_id = ${userId}`)[0]?.role !== "superadmin")
+  if (
+    (await (await getSql())`select role from cd_usuarios where user_id = ${userId}`)[0]?.role !== "superadmin"
+  )
     throw new Error("Apenas o administrador do sistema envia o certificado.");
 }
 function abrirPfx(pfx, senha) {
