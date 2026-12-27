@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { usePermissoes } from "@/lib/use-permissoes";
 import { useEffect, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { caixaAlta } from "@/lib/mascaras";
@@ -50,6 +51,7 @@ function unidadeDe(valor) {
   return "UNI";
 }
 export function ProdutosPage() {
+  const permissao = usePermissoes(); // rev.63: esconde o que o perfil não libera
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState(empty);
   const [error, setError] = useState("");
@@ -255,27 +257,31 @@ export function ProdutosPage() {
                 ) : null}
               </div>
               <div className="flex gap-2">
-                <Button
-                  variant="quiet"
-                  type="button"
-                  onClick={() => setForm({ ...row, unidade: unidadeDe(row.unidade) })}
-                >
-                  Editar
-                </Button>
-                <Button
-                  variant="danger"
-                  type="button"
-                  onClick={() => {
-                    if (!confirm("Excluir este item?")) return;
-                    deleteProduto({ data: row.id })
-                      .then(reload)
-                      .catch((err) => {
-                        setError(err instanceof Error ? err.message : "Falha ao excluir.");
-                      });
-                  }}
-                >
-                  Excluir
-                </Button>
+                {permissao.pode("produtos_editar") ? (
+                  <Button
+                    variant="quiet"
+                    type="button"
+                    onClick={() => setForm({ ...row, unidade: unidadeDe(row.unidade) })}
+                  >
+                    Editar
+                  </Button>
+                ) : null}
+                {permissao.pode("produtos_excluir") ? (
+                  <Button
+                    variant="danger"
+                    type="button"
+                    onClick={() => {
+                      if (!confirm("Excluir este item?")) return;
+                      deleteProduto({ data: row.id })
+                        .then(reload)
+                        .catch((err) => {
+                          setError(err instanceof Error ? err.message : "Falha ao excluir.");
+                        });
+                    }}
+                  >
+                    Excluir
+                  </Button>
+                ) : null}
               </div>
             </li>
           ))}

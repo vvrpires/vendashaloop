@@ -27,6 +27,26 @@ function Icone({ nome }) {
           <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
         </>
       ) : null}
+      {nome === "copia" ? (
+        <>
+          <rect x="8" y="8" width="12" height="12" rx="2" {...comum} />
+          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" {...comum} />
+        </>
+      ) : null}
+      {nome === "grupos" ? (
+        <>
+          <circle cx="12" cy="8" r="3" {...comum} />
+          <circle cx="5" cy="10" r="2" {...comum} />
+          <circle cx="19" cy="10" r="2" {...comum} />
+          <path d="M7 19a5 5 0 0 1 10 0M2 18a3 3 0 0 1 4-2.8M22 18a3 3 0 0 0-4-2.8" {...comum} />
+        </>
+      ) : null}
+      {nome === "perfis" ? (
+        <>
+          <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" {...comum} />
+          <path d="M9 12l2 2 4-4" {...comum} />
+        </>
+      ) : null}
       {nome === "catalogo" ? (
         <>
           <path

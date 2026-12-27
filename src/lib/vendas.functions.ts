@@ -3,7 +3,7 @@ import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { emTransacao, getSql } from "@/lib/db";
 import { num } from "@/lib/money";
-import { PERMISSOES, pode } from "@/lib/permissoes";
+import { limparPermissoes, pode } from "@/lib/permissoes";
 import { NOMES_MODELOS } from "@/lib/modelos-tema";
 import { minutosValidos } from "@/lib/tempo-sessao";
 import { cnpjValido, documentoValido } from "@/lib/documento";
@@ -125,8 +125,14 @@ function montarPerfil(row, id, name, username, role) {
     trocarSenha:
       Boolean(row?.trocar_senha) || senhaVencida(Boolean(row?.senha_expira), row?.senha_em ?? null),
     senhaExpira: Boolean(row?.senha_expira),
-    grupoId: row?.grupo_id ? String(row.grupo_id) : "",
-    grupoNome: row?.grupo_nome || "",
+    // rev.63: perfis (vários) e grupo de auditoria; grupoNome = nomes dos perfis (aparece no menu)
+    grupoId: "",
+    grupoNome: row?.perfis_nome || "",
+    perfis: String(row?.perfis_ids ?? "")
+      .split(",")
+      .filter(Boolean),
+    grupoUsuarioId: row?.grupo_usuario_id ? String(row.grupo_usuario_id) : "",
+    grupoUsuarioNome: row?.grupo_usuario_nome || "",
     permissoes: row?.permissoes || "",
   };
 }
@@ -135,9 +141,15 @@ async function member(userId) {
   const sql = await getSql();
   const existing = await sql`
     select p.user_id, p.name, p.role, p.username, p.ativo, p.trocar_senha, p.senha_expira, p.senha_em,
-           p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes
+           p.grupo_usuario_id, gu.nome as grupo_usuario_nome,
+           (select coalesce(string_agg(pf.permissoes, ','), '') from cd_usuario_perfis up
+              join cd_perfis pf on pf.id = up.perfil_id where up.user_id = p.user_id) as permissoes,
+           (select coalesce(string_agg(pf.nome, ', ' order by pf.nome), '') from cd_usuario_perfis up
+              join cd_perfis pf on pf.id = up.perfil_id where up.user_id = p.user_id) as perfis_nome,
+           (select coalesce(string_agg(up.perfil_id::text, ','), '') from cd_usuario_perfis up
+              where up.user_id = p.user_id) as perfis_ids
     from cd_usuarios p
-    left join cd_perfis g on g.id = p.grupo_id
+    left join cd_grupos_usuarios gu on gu.id = p.grupo_usuario_id
     where p.user_id = ${id}
   `;
   const account = await sql`
@@ -178,33 +190,16 @@ function papel(valor, email) {
 function ehDono(role) {
   return role === "admin" || role === "superadmin";
 }
+// rev.63: vê todos os orçamentos quem é dono do sistema ou tem "Ver orçamentos de todos"; os demais, só os próprios
+function veTodos(who) {
+  return ehDono(who.role) || pode(who.role, who.permissoes, "orcamentos_todos");
+}
 async function exigirOrcamento(who, id) {
   const sql = await getSql();
   const rows = await sql`select created_by::text as created_by from cd_orcamentos where id = ${id}`;
   if (!rows[0]) throw new Error("Orçamento não encontrado.");
-  if (ehDono(who.role)) return;
-  if (!who.grupoId) {
-    if (rows[0].created_by !== who.userId) throw new Error("Esse orçamento é de outro grupo.");
-    return;
-  }
-  if (
-    !(
-      await sql`
-    select exists(
-      select 1 from cd_usuarios where user_id = ${rows[0].created_by} and grupo_id = ${who.grupoId}
-    ) as ok
-  `
-    )[0]?.ok
-  )
-    throw new Error("Esse orçamento é de outro grupo.");
-}
-function permissoesDe(value) {
-  const validas = new Set(PERMISSOES.map((item) => item.id));
-  return String(value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => validas.has(item))
-    .join(",");
+  if (veTodos(who)) return;
+  if (rows[0].created_by !== who.userId) throw new Error("Esse orçamento é de outro usuário.");
 }
 function exigir(who, chave) {
   if (!pode(who.role, who.permissoes, chave)) throw new Error("Seu usuário não tem acesso a esta ação.");
@@ -213,15 +208,11 @@ function exigirAlgum(who, chaves) {
   if (!chaves.some((chave) => pode(who.role, who.permissoes, chave)))
     throw new Error("Seu usuário não tem acesso a esta ação.");
 }
+// rev.63: inativar/excluir usuário é "editar" na tela Usuários
 async function exigirUsuarios(userId) {
   const who = await member(userId);
-  exigir(who, "usuarios");
+  exigir(who, "usuarios_editar");
   return who;
-}
-const GRUPO_ADMIN = "administrador";
-async function grupoAdminId(sql) {
-  const rows = await sql`select id from cd_perfis where lower(trim(nome)) = ${GRUPO_ADMIN}`;
-  return rows[0] ? String(rows[0].id) : "";
 }
 async function exigirSuper(userId) {
   const who = await member(userId);
@@ -636,7 +627,7 @@ export const saveCliente = createServerFn({ method: "POST" })
     };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "clientes_editar");
+    exigir(await member(context.userId), data.id ? "clientes_editar" : "clientes_criar");
     const sql = await getSql();
     await exigirEmpresa(sql);
     if (data.id) {
@@ -673,7 +664,7 @@ export const deleteCliente = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((id) => clip(id, 80))
   .handler(async ({ context, data: id }) => {
-    exigir(await member(context.userId), "clientes_editar");
+    exigir(await member(context.userId), "clientes_excluir");
     if (!id) return { ok: false };
     await (await getSql())`delete from cd_clientes where id = ${id}`;
     return { ok: true };
@@ -681,7 +672,7 @@ export const deleteCliente = createServerFn({ method: "POST" })
 export const listProdutos = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    exigirAlgum(await member(context.userId), ["produtos", "orcamentos"]);
+    exigirAlgum(await member(context.userId), ["produtos", "orcamentos", "produtos_cadastro", "entrada_nfe"]);
     return (
       await (await getSql())`
       select id, descricao, valor, unidade, tipo, ncm, cfop, cst,
@@ -725,7 +716,7 @@ export const saveProduto = createServerFn({ method: "POST" })
     };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "produtos_editar");
+    exigir(await member(context.userId), data.id ? "produtos_editar" : "produtos_criar");
     const sql = await getSql();
     await exigirEmpresa(sql);
     if (data.id) {
@@ -759,7 +750,7 @@ export const deleteProduto = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((id) => clip(id, 80))
   .handler(async ({ context, data: id }) => {
-    exigir(await member(context.userId), "produtos_editar");
+    exigir(await member(context.userId), "produtos_excluir");
     if (!id) return { ok: false };
     const sql = await getSql();
     // rev.55: produto com histórico de estoque não pode ser apagado (o histórico ficaria sem produto)
@@ -819,16 +810,9 @@ export const listOrcamentos = createServerFn({ method: "GET" })
     const sql = await getSql();
     await cancelarVencidos(sql);
     return (
-      ehDono(who.role)
+      veTodos(who)
         ? await sql`select * from cd_orcamentos order by data desc, seq desc`
-        : who.grupoId
-          ? await sql`
-            select o.* from cd_orcamentos o
-            join cd_usuarios p on p.user_id = o.created_by
-            where p.grupo_id = ${who.grupoId}
-            order by o.data desc, o.seq desc
-          `
-          : await sql`
+        : await sql`
             select * from cd_orcamentos where created_by = ${who.userId} order by data desc, seq desc
           `
     ).map(mapOrc);
@@ -841,19 +825,15 @@ export const dadosRelatorio = createServerFn({ method: "GET" })
     exigir(who, "relatorios");
     const sql = await getSql();
     await cancelarVencidos(sql);
+    // rev.63: o "grupo" do relatório é o grupo de auditoria do vendedor
     const rows = await sql`
-      select o.*, coalesce(p.name, '') as vendedor_nome, coalesce(g.nome, '') as grupo_nome,
-             p.grupo_id as vendedor_grupo
+      select o.*, coalesce(p.name, '') as vendedor_nome, coalesce(g.nome, '') as grupo_nome
       from cd_orcamentos o
       left join cd_usuarios p on p.user_id = o.created_by
-      left join cd_perfis g on g.id = p.grupo_id
+      left join cd_grupos_usuarios g on g.id = p.grupo_usuario_id
       order by o.data desc, o.seq desc
     `;
-    const visiveis = ehDono(who.role)
-      ? rows
-      : who.grupoId
-        ? rows.filter((row) => String(row.vendedor_grupo ?? "") === who.grupoId)
-        : rows.filter((row) => String(row.created_by ?? "") === who.userId);
+    const visiveis = veTodos(who) ? rows : rows.filter((row) => String(row.created_by ?? "") === who.userId);
     return visiveis.map((row) => ({
       ...mapOrc(row),
       vendedorNome: String(row.vendedor_nome ?? ""),
@@ -943,8 +923,14 @@ export const saveOrcamento = createServerFn({ method: "POST" })
   .validator((input) => readOrcInput(input, false))
   .handler(async ({ context, data }) => {
     const who = await member(context.userId);
-    exigir(who, "orcamentos_criar");
+    // rev.63: criar, editar e confirmar/cancelar venda são ações separadas do perfil
+    if (data.id) exigirAlgum(who, ["orcamentos_editar", "orcamentos_venda"]);
+    else exigirAlgum(who, ["orcamentos_criar", "orcamentos_editar"]);
     const sql = await getSql();
+    if (data.id) {
+      const antes = (await sql`select status from cd_orcamentos where id = ${data.id}`)[0];
+      if (antes && (antes.status === "venda") !== (data.status === "venda")) exigir(who, "orcamentos_venda");
+    } else if (data.status === "venda") exigir(who, "orcamentos_venda");
     const totals = compute(data.itens, data.desconto, data.descontoPct, data.imposto);
     const itens = JSON.stringify(data.itens);
     if (data.id) {
@@ -1084,138 +1070,151 @@ export const deleteOrcamento = createServerFn({ method: "POST" })
     });
     return { ok: true };
   });
+// ---------------------------------------------------------------------------
+// rev.63: Gestão de TI — Usuários, Perfis de Acesso, Grupos de Usuários e Cópia de Usuários
+// ---------------------------------------------------------------------------
+const PERFIL_ADMIN = "administrador";
+async function exigirChave(userId, chave) {
+  const who = await member(userId);
+  exigir(who, chave);
+  return who;
+}
+async function perfilAdminId(sql) {
+  const rows = await sql`select id from cd_perfis where lower(trim(nome)) = ${PERFIL_ADMIN}`;
+  return rows[0] ? String(rows[0].id) : "";
+}
+const idsDe = (lista) => [
+  ...new Set((Array.isArray(lista) ? lista : []).map((v) => clip(v, 12)).filter(Boolean)),
+];
+// papel do usuário acompanha o perfil Administrador
+async function ajustarPapel(sql, userId) {
+  const adminId = await perfilAdminId(sql);
+  const tem = adminId
+    ? (await sql`select 1 from cd_usuario_perfis where user_id = ${userId} and perfil_id = ${adminId}`)
+        .length > 0
+    : false;
+  await sql`update cd_usuarios set role = ${tem ? "admin" : "vendedor"} where user_id = ${userId} and role <> 'superadmin'`;
+}
+async function gravarPerfis(sql, who, userId, perfis, modo = "substituir") {
+  const adminId = await perfilAdminId(sql);
+  const atuais = (
+    await sql`select perfil_id::text as id from cd_usuario_perfis where user_id = ${userId}`
+  ).map((r) => r.id);
+  const finais = modo === "mesclar" ? [...new Set([...atuais, ...perfis])] : perfis;
+  const mexeAdmin = finais.includes(adminId) !== atuais.includes(adminId);
+  if (mexeAdmin && who.role !== "superadmin")
+    throw new Error("Só o administrador do sistema dá ou tira o perfil Administrador.");
+  if (finais.length) {
+    const existem = await sql`select id::text as id from cd_perfis where id = any(${finais.map(Number)})`;
+    if (existem.length !== finais.length) throw new Error("Perfil não encontrado.");
+  }
+  await sql`delete from cd_usuario_perfis where user_id = ${userId}`;
+  for (const perfilId of finais)
+    await sql`insert into cd_usuario_perfis (user_id, perfil_id) values (${userId}, ${perfilId}) on conflict do nothing`;
+  await ajustarPapel(sql, userId);
+}
+
 export const listEquipe = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    await exigirUsuarios(context.userId);
-    return (
-      await (await getSql())`
+    await exigirAlgumaChave(context.userId, ["usuarios", "copia_usuarios"]);
+    const rows = await (await getSql())`
       select p.user_id, p.name, p.role, coalesce(p.username, split_part(u.email, '@', 1)) as username,
-             p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.grupo_id, g.nome as grupo_nome, coalesce(g.permissoes, '') as permissoes,
-             p.sessao_minutos
+             p.ativo, p.trocar_senha, p.senha_expira, p.senha_em, p.sessao_minutos, p.created_at,
+             p.grupo_usuario_id, gu.nome as grupo_usuario_nome,
+             (select coalesce(string_agg(pf.nome, ', ' order by pf.nome), '') from cd_usuario_perfis up
+                join cd_perfis pf on pf.id = up.perfil_id where up.user_id = p.user_id) as perfis_nome,
+             (select coalesce(string_agg(up.perfil_id::text, ','), '') from cd_usuario_perfis up
+                where up.user_id = p.user_id) as perfis_ids
       from cd_usuarios p
       join "user" u on u.id = p.user_id
-      left join cd_perfis g on g.id = p.grupo_id
+      left join cd_grupos_usuarios gu on gu.id = p.grupo_usuario_id
       order by p.created_at
-    `
-    ).map((row) => ({
+    `;
+    return rows.map((row) => ({
       sessaoMinutos: row.sessao_minutos ?? null,
-      ...montarPerfil(
-        {
-          user_id: row.user_id,
-          name: row.name,
-          role: row.role,
-          username: row.username,
-          ativo: row.ativo,
-          trocar_senha: row.trocar_senha,
-          senha_expira: row.senha_expira,
-          senha_em: row.senha_em,
-          grupo_id: row.grupo_id,
-          grupo_nome: row.grupo_nome,
-          permissoes: row.permissoes,
-        },
-        String(row.user_id),
-        row.name,
-        row.username || "",
-        papel(row.role, ""),
-      ),
+      ...montarPerfil(row, String(row.user_id), row.name, row.username || "", papel(row.role, "")),
     }));
   });
-export const setRole = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator((input) => {
-    const row = input ?? {};
-    const userId = clip(row.userId, 80);
-    const role = row.role === "admin" ? "admin" : "vendedor";
-    if (!userId) throw new Error("Usuário inválido.");
-    return {
-      userId,
-      role,
-    };
-  })
-  .handler(async ({ context, data }) => {
-    await exigirSuper(context.userId);
-    const sql = await getSql();
-    if ((await sql`select role from cd_usuarios where user_id = ${data.userId}`)[0]?.role === "superadmin")
-      throw new Error("O administrador do sistema não muda de papel.");
-    const adminId = await grupoAdminId(sql);
-    if (data.role === "admin")
-      await sql`update cd_usuarios set role = 'admin', grupo_id = ${adminId || null} where user_id = ${data.userId}`;
-    else
-      await sql`update cd_usuarios set role = 'vendedor', grupo_id = case when grupo_id::text = ${adminId} then null else grupo_id end where user_id = ${data.userId}`;
-    return { ok: true };
-  });
-export const createVendedor = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator((input) => {
-    const row = input ?? {};
-    const name = clip(row.name, 80);
-    const username = usernameOf(row.username);
-    const password = String(row.password ?? "");
-    const grupoId = clip(row.grupoId, 12);
-    if (!name) throw new Error("Informe o nome do vendedor.");
-    if (password.length < 8) throw new Error("A senha precisa ter pelo menos 8 caracteres.");
-    return {
-      name,
-      username,
-      password,
-      trocarSenha: row.trocarSenha !== false,
-      senhaExpira: row.senhaExpira === true,
-      grupoId,
-    };
-  })
-  .handler(async ({ context, data }) => {
-    const who = await exigirUsuarios(context.userId);
-    if (data.username === ADMIN_USERNAME) throw new Error("Esse usuário já está reservado.");
-    const sql = await getSql();
-    const adminId = await grupoAdminId(sql);
-    const novoAdmin = Boolean(data.grupoId) && String(data.grupoId) === adminId;
-    if (novoAdmin && who.role !== "superadmin")
-      throw new Error("Só o administrador do sistema define quem é administrador.");
-    if (
-      (
-        await sql`
-      select user_id from cd_usuarios where lower(username) = ${data.username}
-    `
-      )[0]
-    )
-      throw new Error("Já existe uma conta com esse usuário.");
-    const hash = await hashPassword(data.password);
-    const now = new Date().toISOString();
-    const email = `${data.username}@users.local`;
-    const id = (
-      await sql`
+async function exigirAlgumaChave(userId, chaves) {
+  const who = await member(userId);
+  exigirAlgum(who, chaves);
+  return who;
+}
+
+function lerNovoUsuario(input) {
+  const row = input ?? {};
+  const name = caixaAlta(clip(row.name, 80));
+  const username = usernameOf(row.username);
+  const password = String(row.password ?? "");
+  if (!name) throw new Error("Informe o nome do usuário.");
+  if (password.length < 8) throw new Error("A senha precisa ter pelo menos 8 caracteres.");
+  return {
+    name,
+    username,
+    password,
+    trocarSenha: row.trocarSenha !== false,
+    senhaExpira: row.senhaExpira === true,
+    perfis: idsDe(row.perfis),
+    grupoUsuarioId: clip(row.grupoUsuarioId, 12),
+  };
+}
+async function criarUsuario(sql, who, data) {
+  if (data.username === ADMIN_USERNAME) throw new Error("Esse usuário já está reservado.");
+  if ((await sql`select user_id from cd_usuarios where lower(username) = ${data.username}`)[0])
+    throw new Error("Já existe uma conta com esse usuário.");
+  const hash = await hashPassword(data.password);
+  const now = new Date().toISOString();
+  const email = `${data.username}@users.local`;
+  const id = (
+    await sql`
       insert into "user" ("name", "email", "emailVerified", "createdAt", "updatedAt")
       values (${data.name}, ${email}, true, ${now}, ${now})
       returning id
     `
-    )[0].id;
-    await sql`
-      insert into "account" ("accountId", "providerId", "userId", "password", "createdAt", "updatedAt")
-      values (${String(id)}, 'credential', ${id}, ${hash}, ${now}, ${now})
-    `;
-    await sql`
-      insert into cd_usuarios (user_id, name, role, username, trocar_senha, senha_expira, senha_em, grupo_id)
-      values (${id}, ${data.name}, ${novoAdmin ? "admin" : "vendedor"}, ${data.username}, ${data.trocarSenha}, ${data.senhaExpira}, now(), ${data.grupoId || null})
-    `;
-    return { userId: String(id) };
+  )[0].id;
+  await sql`
+    insert into "account" ("accountId", "providerId", "userId", "password", "createdAt", "updatedAt")
+    values (${String(id)}, 'credential', ${id}, ${hash}, ${now}, ${now})
+  `;
+  await sql`
+    insert into cd_usuarios (user_id, name, role, username, trocar_senha, senha_expira, senha_em, grupo_usuario_id)
+    values (${id}, ${data.name}, 'vendedor', ${data.username}, ${data.trocarSenha}, ${data.senhaExpira}, now(),
+            ${data.grupoUsuarioId || null})
+  `;
+  await gravarPerfis(sql, who, String(id), data.perfis);
+  return String(id);
+}
+export const createVendedor = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(lerNovoUsuario)
+  .handler(async ({ context, data }) => {
+    const who = await exigirChave(context.userId, "usuarios_criar");
+    const userId = await emTransacao((sql) => criarUsuario(sql, who, data));
+    return { userId };
   });
-export const setPermissoes = createServerFn({ method: "POST" })
+
+export const setPerfisUsuario = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
-    const row = input ?? {};
-    const grupoId = clip(row.grupoId, 12);
-    if (!grupoId) throw new Error("Grupo inválido.");
-    return {
-      grupoId,
-      permissoes: permissoesDe(row.permissoes),
-    };
+    const userId = clip(input?.userId, 20);
+    if (!userId) throw new Error("Usuário inválido.");
+    return { userId, perfis: idsDe(input?.perfis), grupoUsuarioId: clip(input?.grupoUsuarioId, 12) };
   })
   .handler(async ({ context, data }) => {
-    await exigirSuper(context.userId);
-    await (await getSql())`update cd_perfis set permissoes = ${data.permissoes} where id = ${data.grupoId}`;
-    return { ok: true };
+    const who = await exigirChave(context.userId, "usuarios_editar");
+    return emTransacao(async (sql) => {
+      const alvo = (await sql`select role from cd_usuarios where user_id = ${data.userId}`)[0];
+      if (!alvo) throw new Error("Usuário não encontrado.");
+      if (alvo.role === "superadmin") throw new Error("O administrador do sistema não usa perfis.");
+      if (alvo.role === "admin" && who.role !== "superadmin")
+        throw new Error("Só o administrador do sistema altera outro administrador.");
+      await gravarPerfis(sql, who, data.userId, data.perfis);
+      await sql`update cd_usuarios set grupo_usuario_id = ${data.grupoUsuarioId || null} where user_id = ${data.userId}`;
+      return { ok: true };
+    });
   });
+
 async function gravarSenha(userId, password, trocar, expira) {
   const sql = await getSql();
   await sql`update account set password = ${await hashPassword(password)}, "updatedAt" = now() where "userId" = ${userId} and "providerId" = 'credential'`;
@@ -1231,10 +1230,7 @@ export const definirSenha = createServerFn({ method: "POST" })
     const nova = String(row.nova ?? "");
     const atual = String(row.atual ?? "");
     if (nova.length < 8) throw new Error("A nova senha precisa ter pelo menos 8 caracteres.");
-    return {
-      atual,
-      nova,
-    };
+    return { atual, nova };
   })
   .handler(async ({ context, data }) => {
     const who = await member(context.userId);
@@ -1245,10 +1241,7 @@ export const definirSenha = createServerFn({ method: "POST" })
       `;
       if (
         !(conta[0]?.password
-          ? await verifyPassword({
-              hash: conta[0].password,
-              password: data.atual,
-            })
+          ? await verifyPassword({ hash: conta[0].password, password: data.atual })
           : false)
       )
         throw new Error("Senha atual incorreta.");
@@ -1264,89 +1257,203 @@ export const redefinirSenha = createServerFn({ method: "POST" })
     const password = String(row.password ?? "");
     if (!userId) throw new Error("Usuário inválido.");
     if (password.length < 8) throw new Error("A senha precisa ter pelo menos 8 caracteres.");
-    return {
-      userId,
-      password,
-      senhaExpira: row.senhaExpira === true,
-    };
+    return { userId, password, senhaExpira: row.senhaExpira === true };
   })
   .handler(async ({ context, data }) => {
-    await exigirUsuarios(context.userId);
+    const who = await exigirChave(context.userId, "usuarios_editar");
+    await protegerConta(who.userId, data.userId);
     await gravarSenha(data.userId, data.password, true, data.senhaExpira);
     return { ok: true };
   });
-export const listGrupos = createServerFn({ method: "GET" })
+
+// --- Perfis de Acesso (tl_perfis) -----------------------------------------------------------
+export const listPerfis = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    const who = await exigirUsuarios(context.userId);
-    return (await (await getSql())`select id, nome, permissoes, sessao_minutos from cd_perfis order by nome`)
-      .filter((row) => who.role === "superadmin" || String(row.nome).trim().toLowerCase() !== GRUPO_ADMIN)
-      .map((row) => ({
-        id: String(row.id),
-        nome: row.nome,
-        permissoes: row.permissoes || "",
-        sessaoMinutos: row.sessao_minutos ?? null,
-      }));
+    const who = await exigirAlgumaChave(context.userId, ["perfis", "usuarios", "copia_usuarios"]);
+    const rows = await (await getSql())`
+      select p.id, p.nome, p.descricao, p.padrao, p.permissoes, p.sessao_minutos,
+             (select count(*)::int from cd_usuario_perfis up where up.perfil_id = p.id) as usuarios
+      from cd_perfis p order by p.padrao desc, p.nome
+    `;
+    return rows.map((row) => ({
+      id: String(row.id),
+      nome: String(row.nome),
+      descricao: String(row.descricao ?? ""),
+      padrao: Boolean(row.padrao),
+      administrador: String(row.nome).trim().toLowerCase() === PERFIL_ADMIN,
+      permissoes: limparPermissoes(row.permissoes),
+      sessaoMinutos: row.sessao_minutos ?? null,
+      usuarios: Number(row.usuarios),
+      // só o administrador do sistema mexe no perfil Administrador e o atribui
+      bloqueado: String(row.nome).trim().toLowerCase() === PERFIL_ADMIN && who.role !== "superadmin",
+    }));
   });
-export const saveGrupo = createServerFn({ method: "POST" })
+export const savePerfil = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     const row = input ?? {};
     const nome = clip(row.nome, 40);
-    if (nome.length < 2) throw new Error("Informe o nome do grupo.");
-    if (["administradores", "administrador"].includes(nome.toLowerCase()))
-      throw new Error("Esse nome é só do administrador.");
+    if (nome.length < 2) throw new Error("Informe o nome do perfil.");
     return {
+      id: clip(row.id, 12),
       nome,
-      permissoes: permissoesDe(row.permissoes),
+      descricao: clip(row.descricao, 160),
+      permissoes: limparPermissoes(row.permissoes),
     };
   })
   .handler(async ({ context, data }) => {
-    await exigirSuper(context.userId);
+    const who = await exigirChave(context.userId, data.id ? "perfis_editar" : "perfis_criar");
     const sql = await getSql();
-    try {
-      const created =
-        await sql`insert into cd_perfis (nome, permissoes) values (${data.nome}, ${data.permissoes}) returning id`;
-      return {
-        id: String(created[0].id),
-        nome: data.nome,
-        permissoes: data.permissoes,
-      };
-    } catch {
-      throw new Error("Já existe um grupo com esse nome.");
+    if (
+      data.nome.trim().toLowerCase() === PERFIL_ADMIN ||
+      (data.id && data.id === (await perfilAdminId(sql)))
+    )
+      if (who.role !== "superadmin")
+        throw new Error("Só o administrador do sistema altera o perfil Administrador.");
+    const igual = await sql`
+      select id from cd_perfis where lower(trim(nome)) = ${data.nome.trim().toLowerCase()} and id::text <> ${data.id || "0"}
+    `;
+    if (igual[0]) throw new Error("Já existe um perfil com esse nome.");
+    if (data.id) {
+      const r = await sql`
+        update cd_perfis set nome = ${data.nome}, descricao = ${data.descricao}, permissoes = ${data.permissoes}
+        where id = ${data.id} returning id
+      `;
+      if (!r[0]) throw new Error("Perfil não encontrado.");
+      return { id: data.id };
     }
+    const r = await sql`
+      insert into cd_perfis (nome, descricao, permissoes) values (${data.nome}, ${data.descricao}, ${data.permissoes})
+      returning id
+    `;
+    return { id: String(r[0].id) };
   });
-export const setGrupo = createServerFn({ method: "POST" })
+export const deletePerfil = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => clip(input, 12))
+  .handler(async ({ context, data: id }) => {
+    await exigirChave(context.userId, "perfis_excluir");
+    const sql = await getSql();
+    const perfil = (await sql`select nome, padrao from cd_perfis where id = ${id}`)[0];
+    if (!perfil) throw new Error("Perfil não encontrado.");
+    if (perfil.padrao) throw new Error("Perfil padrão não pode ser excluído (dá para editar ou duplicar).");
+    const n = Number(
+      (await sql`select count(*)::int as n from cd_usuario_perfis where perfil_id = ${id}`)[0]?.n,
+    );
+    if (n) throw new Error(`Esse perfil está em ${n} usuário(s). Tire o perfil deles antes de excluir.`);
+    await sql`delete from cd_perfis where id = ${id}`;
+    return { ok: true };
+  });
+
+// --- Grupos de Usuários (tl_grupos_usuarios): só auditoria e filtros -------------------------
+export const listGruposUsuarios = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await exigirAlgumaChave(context.userId, ["grupos_usuarios", "usuarios", "copia_usuarios", "relatorios"]);
+    const rows = await (await getSql())`
+      select g.id, g.nome, g.descricao, g.ativo,
+             (select count(*)::int from cd_usuarios u where u.grupo_usuario_id = g.id) as usuarios
+      from cd_grupos_usuarios g order by g.nome
+    `;
+    return rows.map((row) => ({
+      id: String(row.id),
+      nome: String(row.nome),
+      descricao: String(row.descricao ?? ""),
+      ativo: Boolean(row.ativo),
+      usuarios: Number(row.usuarios),
+    }));
+  });
+export const saveGrupoUsuario = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     const row = input ?? {};
-    const userId = clip(row.userId, 20);
-    const grupoId = clip(row.grupoId, 12);
-    if (!userId) throw new Error("Usuário inválido.");
-    return {
-      userId,
-      grupoId,
-    };
+    const nome = caixaAlta(clip(row.nome, 40));
+    if (nome.length < 2) throw new Error("Informe o nome do grupo.");
+    return { id: clip(row.id, 12), nome, descricao: clip(row.descricao, 160), ativo: row.ativo !== false };
   })
   .handler(async ({ context, data }) => {
-    const who = await exigirUsuarios(context.userId);
+    await exigirChave(context.userId, data.id ? "grupos_usuarios_editar" : "grupos_usuarios_criar");
     const sql = await getSql();
-    const alvo = await sql`select role from cd_usuarios where user_id = ${data.userId}`;
-    if (!alvo[0]) throw new Error("Usuário não encontrado.");
-    if (alvo[0].role === "superadmin") throw new Error("O administrador do sistema não entra em grupo.");
-    if (data.grupoId) {
-      const grupo = await sql`select nome from cd_perfis where id = ${data.grupoId}`;
-      if (!grupo[0]) throw new Error("Grupo não encontrado.");
-      if (grupo[0].nome.trim().toLowerCase() === "administradores")
-        throw new Error("Esse grupo é só do administrador.");
+    const igual = await sql`
+      select id from cd_grupos_usuarios where lower(nome) = ${data.nome.toLowerCase()} and id::text <> ${data.id || "0"}
+    `;
+    if (igual[0]) throw new Error("Já existe um grupo com esse nome.");
+    if (data.id) {
+      await sql`update cd_grupos_usuarios set nome = ${data.nome}, descricao = ${data.descricao}, ativo = ${data.ativo}
+                where id = ${data.id}`;
+      return { id: data.id };
     }
-    const adminId = await grupoAdminId(sql);
-    const viraAdmin = Boolean(data.grupoId) && String(data.grupoId) === adminId;
-    if ((viraAdmin || alvo[0].role === "admin") && who.role !== "superadmin")
-      throw new Error("Só o administrador do sistema define quem é administrador.");
-    await sql`update cd_usuarios set grupo_id = ${data.grupoId || null}, role = ${viraAdmin ? "admin" : "vendedor"} where user_id = ${data.userId}`;
+    const r = await sql`insert into cd_grupos_usuarios (nome, descricao, ativo)
+                        values (${data.nome}, ${data.descricao}, ${data.ativo}) returning id`;
+    return { id: String(r[0].id) };
+  });
+export const deleteGrupoUsuario = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => clip(input, 12))
+  .handler(async ({ context, data: id }) => {
+    await exigirChave(context.userId, "grupos_usuarios_excluir");
+    const sql = await getSql();
+    const n = Number(
+      (await sql`select count(*)::int as n from cd_usuarios where grupo_usuario_id = ${id}`)[0]?.n,
+    );
+    if (n) throw new Error(`Esse grupo tem ${n} usuário(s). Mude o grupo deles ou inative o grupo.`);
+    await sql`delete from cd_grupos_usuarios where id = ${id}`;
     return { ok: true };
   });
+
+// --- Cópia de Usuários (tl_copia_usuarios) -------------------------------------------------
+// copia perfis, grupo e tempo de sessão do usuário de origem para um usuário novo ou existente
+export const copiarUsuario = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    const origemId = clip(row.origemId, 20);
+    if (!origemId) throw new Error("Escolha o usuário de origem.");
+    const tipo = row.destino?.tipo === "novo" ? "novo" : "existente";
+    const modo = row.modo === "mesclar" ? "mesclar" : "substituir";
+    if (tipo === "novo")
+      return { origemId, tipo, modo, novo: lerNovoUsuario({ ...row.destino, perfis: [] }), destinoId: "" };
+    const destinoId = clip(row.destino?.userId, 20);
+    if (!destinoId) throw new Error("Escolha o usuário de destino.");
+    if (destinoId === origemId) throw new Error("Origem e destino são o mesmo usuário.");
+    return { origemId, tipo, modo, novo: null, destinoId };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await exigirChave(context.userId, "copia_usuarios");
+    exigir(who, data.tipo === "novo" ? "usuarios_criar" : "usuarios_editar");
+    return emTransacao(async (sql) => {
+      const origem = (
+        await sql`select user_id, role, grupo_usuario_id, sessao_minutos from cd_usuarios where user_id = ${data.origemId}`
+      )[0];
+      if (!origem) throw new Error("Usuário de origem não encontrado.");
+      const perfis = (
+        await sql`select perfil_id::text as id from cd_usuario_perfis where user_id = ${data.origemId}`
+      ).map((r) => r.id);
+      let destinoId = data.destinoId;
+      if (data.tipo === "novo") destinoId = await criarUsuario(sql, who, data.novo);
+      else {
+        const alvo = (await sql`select role from cd_usuarios where user_id = ${destinoId}`)[0];
+        if (!alvo) throw new Error("Usuário de destino não encontrado.");
+        if (alvo.role === "superadmin") throw new Error("O administrador do sistema não recebe cópia.");
+        if (alvo.role === "admin" && who.role !== "superadmin")
+          throw new Error("Só o administrador do sistema altera outro administrador.");
+      }
+      await gravarPerfis(sql, who, destinoId, perfis, data.tipo === "novo" ? "substituir" : data.modo);
+      if (data.tipo === "novo" || data.modo === "substituir" || !origem.grupo_usuario_id)
+        await sql`update cd_usuarios set grupo_usuario_id = ${origem.grupo_usuario_id ?? null},
+                  sessao_minutos = ${origem.sessao_minutos ?? null} where user_id = ${destinoId}`;
+      // mesclar: mantém o grupo do destino se ele já tiver um
+      else
+        await sql`update cd_usuarios set grupo_usuario_id = coalesce(grupo_usuario_id, ${origem.grupo_usuario_id}),
+                  sessao_minutos = coalesce(sessao_minutos, ${origem.sessao_minutos ?? null}) where user_id = ${destinoId}`;
+      const total = (
+        await sql`select count(*)::int as n from cd_usuario_perfis where user_id = ${destinoId}`
+      )[0];
+      return { userId: destinoId, perfis: Number(total?.n ?? 0) };
+    });
+  });
+
 async function protegerConta(actorId, userId) {
   if (actorId === userId) throw new Error("Você não pode alterar a própria conta por aqui.");
   const sql = await getSql();
@@ -1703,7 +1810,7 @@ export const movimentarEstoque = createServerFn({ method: "POST" })
     };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "estoque");
+    exigir(await member(context.userId), "estoque_movimentar");
     return emTransacao(async (sql) => {
       const atual = (
         await sql`
@@ -1915,7 +2022,7 @@ export const lerXmlEntrada = createServerFn({ method: "POST" })
     return { xml };
   })
   .handler(async ({ context, data }) => {
-    exigir(await member(context.userId), "entrada_nfe");
+    exigir(await member(context.userId), "entrada_nfe_lancar");
     const nota = lerNfeCompra(data.xml);
     const sql = await getSql();
     const dup = await entradaDuplicada(sql, nota.chave);
@@ -2003,7 +2110,7 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
   })
   .handler(async ({ context, data }) => {
     const who = await member(context.userId);
-    exigir(who, "entrada_nfe");
+    exigir(who, "entrada_nfe_lancar");
     let cab = data.cabecalho;
     if (data.origem === "xml") {
       // os dados da nota vêm do próprio XML, não da tela
@@ -2165,7 +2272,7 @@ export const estornarEntrada = createServerFn({ method: "POST" })
   })
   .handler(async ({ context, data }) => {
     const who = await member(context.userId);
-    exigir(who, "entrada_nfe");
+    exigir(who, "entrada_nfe_estornar");
     return emTransacao(async (sql) => {
       const nota = (await sql`select * from cd_nfe_entrada where id = ${data.id} for update`)[0];
       if (!nota) throw new Error("Entrada não encontrada.");

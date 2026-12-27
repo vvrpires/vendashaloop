@@ -111,6 +111,7 @@ export function OrcamentosPage() {
   const [doc, setDoc] = useState("orcamento");
   const [acesso, setAcesso] = useState({
     criar: true,
+    editar: true,
     excluir: true,
     venda: true,
     nota: true,
@@ -129,6 +130,7 @@ export function OrcamentosPage() {
     const profile = await ensureProfile();
     setAcesso({
       criar: pode(profile.role, profile.permissoes, "orcamentos_criar"),
+      editar: pode(profile.role, profile.permissoes, "orcamentos_editar"),
       excluir: pode(profile.role, profile.permissoes, "orcamentos_excluir"),
       venda: pode(profile.role, profile.permissoes, "orcamentos_venda"),
       nota: pode(profile.role, profile.permissoes, "orcamentos_nota"),
@@ -811,7 +813,7 @@ export function OrcamentosPage() {
               <p className="font-display mt-1 text-2xl tabular-nums">{brl(totals.total)}</p>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              {acesso.criar ? (
+              {(draft.id ? acesso.editar : acesso.criar) ? (
                 <Button
                   type="button"
                   onClick={() => {
@@ -858,7 +860,7 @@ export function OrcamentosPage() {
               <Button variant="quiet" type="button" onClick={whatsapp}>
                 WhatsApp
               </Button>
-              {acesso.criar && draft.id && draft.status !== "venda" && draft.status !== "cancelado" ? (
+              {acesso.editar && draft.id && draft.status !== "venda" && draft.status !== "cancelado" ? (
                 <Button
                   variant="danger"
                   type="button"

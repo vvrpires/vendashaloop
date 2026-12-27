@@ -261,26 +261,21 @@ async function notaAtiva(sql, orcamentoId, tipo) {
 }
 // rev.52: quem pode emitir/cancelar/baixar nota deste orçamento (mesmas regras da emissão)
 async function exigirAcessoNota(sql, userId, orcamentoId) {
+  // rev.63: permissões somadas de todos os perfis do usuário
   const who = await sql`
-    select p.role, coalesce(g.permissoes, '') as permissoes
-    from cd_usuarios p
-    left join cd_perfis g on g.id = p.grupo_id
-    where p.user_id = ${userId}
+    select p.role,
+           (select coalesce(string_agg(pf.permissoes, ','), '') from cd_usuario_perfis up
+              join cd_perfis pf on pf.id = up.perfil_id where up.user_id = p.user_id) as permissoes
+    from cd_usuarios p where p.user_id = ${userId}
   `;
   if (!who[0]) throw new Error("Sessão sem perfil.");
   if (!pode(who[0].role, who[0].permissoes || "", "orcamentos_nota"))
     throw new Error("Seu usuário não tem acesso a esta ação.");
-  if (orcamentoId && who[0].role !== "admin" && who[0].role !== "superadmin") {
-    const dono = await sql`
-      select o.created_by::text as created_by, autor.grupo_id
-      from cd_orcamentos o
-      left join cd_usuarios autor on autor.user_id = o.created_by
-      where o.id = ${orcamentoId}
-    `;
-    const meu = await sql`select grupo_id from cd_usuarios where user_id = ${userId}`;
-    const mesmoGrupo = meu[0]?.grupo_id && meu[0].grupo_id === dono[0]?.grupo_id;
-    const proprio = dono[0]?.created_by === String(userId);
-    if (!mesmoGrupo && !proprio) throw new Error("Esse orçamento é de outro grupo.");
+  const todos = pode(who[0].role, who[0].permissoes || "", "orcamentos_todos");
+  if (orcamentoId && !todos) {
+    const dono =
+      await sql`select created_by::text as created_by from cd_orcamentos where id = ${orcamentoId}`;
+    if (dono[0]?.created_by !== String(userId)) throw new Error("Esse orçamento é de outro usuário.");
   }
 }
 export const emitirNota = createServerFn({ method: "POST" })

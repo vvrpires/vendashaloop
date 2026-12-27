@@ -1,56 +1,147 @@
-export type PermissaoId =
-  | "painel"
-  | "orcamentos"
-  | "clientes"
-  | "produtos"
-  | "empresa"
-  | "usuarios"
-  | "relatorios"
-  | "estoque"
-  | "entrada_nfe"
-  | "orcamentos_criar"
-  | "orcamentos_excluir"
-  | "orcamentos_venda"
-  | "orcamentos_nota"
-  | "clientes_editar"
-  | "produtos_editar";
+// Permissões do sistema (rev.63): cada tela (tl_) tem até 4 ações — visualizar, criar, editar e
+// excluir — e algumas ações próprias. Cada ação é uma chave guardada no perfil (cd_perfis.permissoes,
+// separadas por vírgula). Um usuário pode ter vários perfis: as chaves se somam.
 
-export const PERMISSOES: { id: PermissaoId; label: string; grupo: string }[] = [
-  { id: "painel", label: "Painel", grupo: "Telas" },
-  { id: "orcamentos", label: "Orçamentos", grupo: "Telas" },
-  { id: "clientes", label: "Clientes", grupo: "Telas" },
-  { id: "produtos", label: "Catálogo", grupo: "Telas" },
-  { id: "empresa", label: "Minha empresa", grupo: "Telas" },
-  { id: "usuarios", label: "Usuários", grupo: "Telas" },
-  { id: "relatorios", label: "Relatórios", grupo: "Telas" },
-  { id: "estoque", label: "Estoque", grupo: "Telas" },
-  { id: "entrada_nfe", label: "Entrada de NF-e", grupo: "Telas" },
-  { id: "orcamentos_criar", label: "Criar e editar", grupo: "Orçamentos" },
-  { id: "orcamentos_excluir", label: "Excluir", grupo: "Orçamentos" },
-  { id: "orcamentos_venda", label: "Confirmar venda", grupo: "Orçamentos" },
-  { id: "orcamentos_nota", label: "Emitir nota", grupo: "Orçamentos" },
-  { id: "clientes_editar", label: "Cadastrar clientes", grupo: "Cadastros" },
-  { id: "produtos_editar", label: "Cadastrar produtos", grupo: "Cadastros" },
+export type Acao = "ver" | "criar" | "editar" | "excluir";
+export const ACOES: { id: Acao; nome: string }[] = [
+  { id: "ver", nome: "Visualizar" },
+  { id: "criar", nome: "Criar" },
+  { id: "editar", nome: "Editar" },
+  { id: "excluir", nome: "Excluir" },
 ];
 
-export const PADRAO_NOVO: PermissaoId[] = [
-  "painel",
-  "orcamentos",
-  "orcamentos_criar",
-  "clientes",
-  "clientes_editar",
-  "produtos",
+export type LinhaPermissao = {
+  tela: string; // código tl_
+  nome: string;
+  modulo: string;
+  acoes: Partial<Record<Acao, string>>; // ação -> chave
+  extras?: { id: string; nome: string }[];
+};
+
+export const MATRIZ: LinhaPermissao[] = [
+  { tela: "tl_painel", nome: "Painel", modulo: "Principal", acoes: { ver: "painel" } },
+  {
+    tela: "tl_clientes",
+    nome: "Clientes",
+    modulo: "Vendas",
+    acoes: {
+      ver: "clientes",
+      criar: "clientes_criar",
+      editar: "clientes_editar",
+      excluir: "clientes_excluir",
+    },
+  },
+  {
+    tela: "tl_orcamentos",
+    nome: "Orçamentos",
+    modulo: "Vendas",
+    acoes: {
+      ver: "orcamentos",
+      criar: "orcamentos_criar",
+      editar: "orcamentos_editar",
+      excluir: "orcamentos_excluir",
+    },
+    extras: [
+      { id: "orcamentos_todos", nome: "Ver orçamentos de todos (sem esta: só os próprios)" },
+      { id: "orcamentos_venda", nome: "Confirmar e cancelar venda" },
+      { id: "orcamentos_nota", nome: "Emitir e cancelar nota fiscal" },
+    ],
+  },
+  { tela: "tl_catalogo", nome: "Catálogo (consulta)", modulo: "Vendas", acoes: { ver: "produtos" } },
+  { tela: "tl_rel_vendas", nome: "Relatórios de Vendas", modulo: "Vendas", acoes: { ver: "relatorios" } },
+  {
+    tela: "tl_estoque",
+    nome: "Posição / Mov. de Estoque",
+    modulo: "Suprimentos › Almoxarifado",
+    acoes: { ver: "estoque", criar: "estoque_movimentar" },
+  },
+  {
+    tela: "tl_produtos",
+    nome: "Cadastro de Produtos e Serviços",
+    modulo: "Suprimentos › Almoxarifado",
+    acoes: {
+      ver: "produtos_cadastro",
+      criar: "produtos_criar",
+      editar: "produtos_editar",
+      excluir: "produtos_excluir",
+    },
+  },
+  {
+    tela: "tl_nfe_entrada",
+    nome: "Entrada de NF-e",
+    modulo: "Suprimentos › Almoxarifado",
+    acoes: { ver: "entrada_nfe", criar: "entrada_nfe_lancar", excluir: "entrada_nfe_estornar" },
+  },
+  {
+    tela: "tl_usuarios",
+    nome: "Usuários",
+    modulo: "Gestão de TI",
+    acoes: { ver: "usuarios", criar: "usuarios_criar", editar: "usuarios_editar" },
+  },
+  {
+    tela: "tl_copia_usuarios",
+    nome: "Cópia de Usuários",
+    modulo: "Gestão de TI",
+    acoes: { ver: "copia_usuarios" },
+  },
+  {
+    tela: "tl_grupos_usuarios",
+    nome: "Grupos de Usuários",
+    modulo: "Gestão de TI",
+    acoes: {
+      ver: "grupos_usuarios",
+      criar: "grupos_usuarios_criar",
+      editar: "grupos_usuarios_editar",
+      excluir: "grupos_usuarios_excluir",
+    },
+  },
+  {
+    tela: "tl_perfis",
+    nome: "Perfis de Acesso",
+    modulo: "Gestão de TI",
+    acoes: { ver: "perfis", criar: "perfis_criar", editar: "perfis_editar", excluir: "perfis_excluir" },
+  },
 ];
+
+/** Todas as chaves que existem (na ordem da matriz). */
+export const TODAS: string[] = MATRIZ.flatMap((l) => [
+  ...ACOES.map((a) => l.acoes[a.id]).filter((c): c is string => Boolean(c)),
+  ...(l.extras ?? []).map((e) => e.id),
+]);
+
+/** Nome de cada chave (para relatórios e mensagens). */
+export const NOME_CHAVE: Record<string, string> = Object.fromEntries(
+  MATRIZ.flatMap((l) => [
+    ...ACOES.filter((a) => l.acoes[a.id]).map((a) => [l.acoes[a.id] as string, `${l.nome}: ${a.nome}`]),
+    ...(l.extras ?? []).map((e) => [e.id, `${l.nome}: ${e.nome}`]),
+  ]),
+);
+
+// compatibilidade: lista simples usada por telas antigas
+export type PermissaoId = string;
+export const PERMISSOES = TODAS.map((id) => ({ id, label: NOME_CHAVE[id] ?? id, grupo: "" }));
+export const PADRAO_NOVO: string[] = ["painel", "orcamentos", "orcamentos_criar", "clientes", "produtos"];
 
 export function listaPermissoes(role: string, salvo: string): string[] {
-  if (role === "superadmin") return PERMISSOES.map((item) => item.id);
-  if (role === "admin") return PERMISSOES.map((item) => item.id).filter((item) => item !== "empresa");
-  return salvo
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  // superadmin e administrador (perfil Administrador) podem tudo
+  if (role === "superadmin" || role === "admin") return TODAS;
+  return [
+    ...new Set(
+      String(salvo ?? "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 export function pode(role: string, salvo: string, chave: string): boolean {
   return listaPermissoes(role, salvo).includes(chave);
+}
+
+/** Só chaves conhecidas, sem repetir, na ordem da matriz. */
+export function limparPermissoes(valor: unknown): string {
+  const lista = Array.isArray(valor) ? valor.map(String) : String(valor ?? "").split(",");
+  const pedidas = new Set(lista.map((c) => c.trim()));
+  return TODAS.filter((c) => pedidas.has(c)).join(",");
 }

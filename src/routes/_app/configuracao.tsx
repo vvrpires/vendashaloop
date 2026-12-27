@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { caixaAlta } from "@/lib/mascaras";
-import { OPCOES_SESSAO, nomeTempoSessao } from "@/lib/tempo-sessao";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CampoImagem } from "@/components/campo-imagem";
@@ -11,20 +10,8 @@ import { BancoDados } from "@/components/banco-dados";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { imagemPadrao } from "@/lib/imagens-padrao";
 import { MODELOS_TEMA } from "@/lib/modelos-tema";
-import { PADRAO_NOVO, PERMISSOES } from "@/lib/permissoes";
 import { BrandLogo, aplicarTema, fundoStyle, useMarca } from "@/lib/use-marca";
-import {
-  deleteTema,
-  getEmpresa,
-  listGrupos,
-  getTempoSessao,
-  setTempoSessao,
-  listTemas,
-  saveEmpresa,
-  saveGrupo,
-  saveTema,
-  setPermissoes,
-} from "@/lib/vendas.functions";
+import { deleteTema, getEmpresa, listTemas, saveEmpresa, saveTema } from "@/lib/vendas.functions";
 
 export const Route = createFileRoute("/_app/configuracao")({ component: ConfigPage });
 
@@ -514,7 +501,8 @@ function Cor({ label, value, onChange }) {
     </Field>
   );
 }
-const abas = ["Temas", "Minha empresa", "Grupos", "E-mail", "Banco de Dados"];
+// rev.63: a aba Grupos virou Gestão de TI › Perfis de Acesso (com o tempo de sessão do sistema)
+const abas = ["Temas", "Minha empresa", "E-mail", "Banco de Dados"];
 export function ConfigPage() {
   const [aba, setAba] = useState("Temas");
   const marca = useMarca();
@@ -535,189 +523,9 @@ export function ConfigPage() {
         </div>
         {aba === "Temas" ? <TemaPainel marca={marca} embutido onClose={() => undefined} /> : null}
         {aba === "Minha empresa" ? <EmpresaPage /> : null}
-        {aba === "Grupos" ? <GruposPainel /> : null}
         {aba === "E-mail" ? <EmailConfig /> : null}
         {aba === "Banco de Dados" ? <BancoDados /> : null}
       </div>
     </ConfigGate>
-  );
-}
-function GruposPainel() {
-  const [grupos, setGrupos] = useState([]);
-  const [nome, setNome] = useState("");
-  const [permissoes, setMarcadas] = useState([...PADRAO_NOVO]);
-  const [aberto, setAberto] = useState("");
-  const [erro, setErro] = useState("");
-  const [sessaoSistema, setSessaoSistema] = useState(0);
-  function carregar() {
-    listGrupos()
-      .then(setGrupos)
-      .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível carregar."));
-    getTempoSessao()
-      .then((r) => setSessaoSistema(r.sistema))
-      .catch(() => undefined);
-  }
-  // rev.48: tempo de sessão (sistema todo ou por grupo)
-  function salvarSessao(alvo, id, valor) {
-    setErro("");
-    setTempoSessao({ data: { alvo, id, minutos: valor === "" ? null : Number(valor) } })
-      .then(carregar)
-      .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível salvar."));
-  }
-  useEffect(() => {
-    carregar();
-  }, []);
-  async function criar(event) {
-    event.preventDefault();
-    setErro("");
-    try {
-      await saveGrupo({
-        data: {
-          nome,
-          permissoes: permissoes.join(","),
-        },
-      });
-      setNome("");
-      setMarcadas([...PADRAO_NOVO]);
-      carregar();
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : "Não foi possível criar o grupo.");
-    }
-  }
-  const blocos = [...new Set(PERMISSOES.map((item) => item.grupo))];
-  return (
-    <div className="space-y-4">
-      {erro ? <p className="text-sm text-danger">{erro}</p> : null}
-      <Card>
-        <p className="font-semibold">Tempo de sessão</p>
-        <p className="mt-1 text-xs text-muted">
-          Depois desse tempo sem usar o sistema, o usuário é desconectado e precisa entrar de novo. Vale para
-          todos; um grupo ou um usuário (em Usuários) com tempo próprio usa o dele.
-        </p>
-        <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
-          Sistema todo
-          <select
-            className="h-11 rounded border border-line bg-form px-3 text-sm text-ink"
-            value={String(sessaoSistema)}
-            onChange={(e) => salvarSessao("sistema", "", e.target.value)}
-          >
-            {OPCOES_SESSAO.map(([valor, nome]) => (
-              <option key={valor} value={valor}>
-                {nome}
-              </option>
-            ))}
-          </select>
-        </label>
-      </Card>
-      <Card>
-        <form className="grid gap-3" onSubmit={criar}>
-          <Field label="Novo grupo">
-            <TextInput value={nome} minLength={2} required onChange={(e) => setNome(e.target.value)} />
-          </Field>
-          {blocos.map((bloco) => (
-            <div key={bloco}>
-              <p className="mb-2 text-sm font-semibold">{bloco}</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {PERMISSOES.filter((item) => item.grupo === bloco).map((item) => (
-                  <label key={item.id} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={permissoes.includes(item.id)}
-                      onChange={(e) =>
-                        setMarcadas(
-                          e.target.checked
-                            ? [...permissoes, item.id]
-                            : permissoes.filter((id) => id !== item.id),
-                        )
-                      }
-                    />
-                    {item.label}
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
-          <Button type="submit" className="w-fit">
-            Adicionar grupo
-          </Button>
-        </form>
-      </Card>
-      <Card>
-        <ul className="divide-y divide-line">
-          {grupos
-            .filter((grupo) => grupo.nome.trim().toLowerCase() !== "administradores")
-            .map((grupo) => (
-              <li key={grupo.id} className="py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-semibold">
-                    {grupo.nome}
-                    {grupo.sessaoMinutos !== null ? (
-                      <span className="ml-2 text-xs font-normal text-muted">
-                        Sessão: {nomeTempoSessao(grupo.sessaoMinutos)}
-                      </span>
-                    ) : null}
-                  </p>
-                  <Button
-                    variant="quiet"
-                    type="button"
-                    onClick={() => setAberto(aberto === grupo.id ? "" : grupo.id)}
-                  >
-                    {aberto === grupo.id ? "Fechar" : "Abrir"}
-                  </Button>
-                </div>
-                {aberto === grupo.id ? (
-                  <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
-                    Tempo de sessão
-                    <select
-                      className="h-11 rounded border border-line bg-form px-3 text-sm text-ink"
-                      value={grupo.sessaoMinutos === null ? "" : String(grupo.sessaoMinutos)}
-                      onChange={(e) => salvarSessao("grupo", grupo.id, e.target.value)}
-                    >
-                      <option value="">Usar o do sistema ({nomeTempoSessao(sessaoSistema)})</option>
-                      {OPCOES_SESSAO.map(([valor, nome]) => (
-                        <option key={valor} value={valor}>
-                          {nome}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                {aberto === grupo.id ? (
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {PERMISSOES.map((item) => {
-                      const atual = grupo.permissoes.split(",").filter(Boolean);
-                      const marcado = atual.includes(item.id);
-                      return (
-                        <label key={item.id} className="flex items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={marcado}
-                            onChange={() => {
-                              const next = marcado
-                                ? atual.filter((id) => id !== item.id)
-                                : [...atual, item.id];
-                              setPermissoes({
-                                data: {
-                                  grupoId: grupo.id,
-                                  permissoes: next.join(","),
-                                },
-                              })
-                                .then(carregar)
-                                .catch((err) =>
-                                  setErro(err instanceof Error ? err.message : "Não foi possível salvar."),
-                                );
-                            }}
-                          />
-                          {item.label}
-                        </label>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-        </ul>
-      </Card>
-    </div>
   );
 }

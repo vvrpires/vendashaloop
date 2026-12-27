@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { usePermissoes } from "@/lib/use-permissoes";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
@@ -54,6 +55,7 @@ const itemManual = () => ({
 });
 
 export function EntradaNfePage() {
+  const permissao = usePermissoes();
   const [entradas, setEntradas] = useState([]);
   const [produtos, setProdutos] = useState([]);
   const [form, setForm] = useState(null);
@@ -209,7 +211,7 @@ export function EntradaNfePage() {
             Compras de fornecedores para revenda. Ao confirmar, os produtos entram no estoque.
           </p>
         </div>
-        {!form ? (
+        {!form && permissao.pode("entrada_nfe_lancar") ? (
           <div className="flex gap-2">
             <input
               ref={arquivo}
@@ -560,7 +562,7 @@ export function EntradaNfePage() {
                             XML
                           </Button>
                         ) : null}
-                        {n.status === "lancada" ? (
+                        {n.status === "lancada" && permissao.pode("entrada_nfe_estornar") ? (
                           <Button
                             variant="ghost"
                             type="button"

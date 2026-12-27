@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { usePermissoes } from "@/lib/use-permissoes";
 import { avisoDocumento } from "@/lib/documento";
 import { useEffect, useState } from "react";
 import { Button, Card, Field, TextInput } from "@/components/ui";
@@ -28,6 +29,7 @@ const empty = {
   uf: "",
 };
 export function ClientesPage() {
+  const permissao = usePermissoes(); // rev.63: esconde o que o perfil não libera
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState(empty);
   const [error, setError] = useState("");
@@ -181,21 +183,25 @@ export function ClientesPage() {
                 </p>
               </div>
               <div className="flex gap-2">
-                <Button variant="quiet" type="button" onClick={() => setForm(row)}>
-                  Editar
-                </Button>
-                <Button
-                  variant="danger"
-                  type="button"
-                  onClick={() => {
-                    if (!confirm("Excluir este cliente?")) return;
-                    deleteCliente({ data: row.id })
-                      .then(reload)
-                      .catch((err) => setError(err instanceof Error ? err.message : "Falha ao excluir."));
-                  }}
-                >
-                  Excluir
-                </Button>
+                {permissao.pode("clientes_editar") ? (
+                  <Button variant="quiet" type="button" onClick={() => setForm(row)}>
+                    Editar
+                  </Button>
+                ) : null}
+                {permissao.pode("clientes_excluir") ? (
+                  <Button
+                    variant="danger"
+                    type="button"
+                    onClick={() => {
+                      if (!confirm("Excluir este cliente?")) return;
+                      deleteCliente({ data: row.id })
+                        .then(reload)
+                        .catch((err) => setError(err instanceof Error ? err.message : "Falha ao excluir."));
+                    }}
+                  >
+                    Excluir
+                  </Button>
+                ) : null}
               </div>
             </li>
           ))}

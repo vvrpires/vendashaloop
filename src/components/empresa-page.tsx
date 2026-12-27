@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { comCarregando } from "@/lib/carregando";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { salvarCertificado, statusCertificado } from "@/lib/certificado.functions";
-import { pode } from "@/lib/permissoes";
 import { ensureProfile, getEmpresa, saveEmpresa } from "@/lib/vendas.functions";
 import { buscarCep, caixaAlta, mascaraCep, mascaraCnpj, mascaraTelefone, soDigitos } from "@/lib/mascaras";
 import { avisoDocumento } from "@/lib/documento";
@@ -44,7 +43,7 @@ export function EmpresaPage() {
   useEffect(() => {
     ensureProfile()
       .then(async (profile) => {
-        const isAdmin = pode(profile.role, profile.permissoes, "empresa");
+        const isAdmin = profile.role === "superadmin";
         setAdmin(isAdmin);
         setDono(profile.role === "superadmin");
         if (isAdmin) setForm(await getEmpresa());

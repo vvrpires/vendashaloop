@@ -16,12 +16,15 @@ import { Route as AppCatalogoRouteImport } from './routes/_app/catalogo'
 import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
+import { Route as AppCopiaUsuariosRouteImport } from './routes/_app/copia-usuarios'
 import { Route as AppEmpresaRouteImport } from './routes/_app/empresa'
 import { Route as AppEntradaNfeRouteImport } from './routes/_app/entrada-nfe'
 import { Route as AppEquipeRouteImport } from './routes/_app/equipe'
 import { Route as AppEstoqueRouteImport } from './routes/_app/estoque'
+import { Route as AppGruposUsuariosRouteImport } from './routes/_app/grupos-usuarios'
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
 import { Route as AppPainelRouteImport } from './routes/_app/painel'
+import { Route as AppPerfisRouteImport } from './routes/_app/perfis'
 import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
@@ -62,6 +65,11 @@ const AppContaRoute = AppContaRouteImport.update({
   path: '/conta',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppCopiaUsuariosRoute = AppCopiaUsuariosRouteImport.update({
+  id: '/copia-usuarios',
+  path: '/copia-usuarios',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppEmpresaRoute = AppEmpresaRouteImport.update({
   id: '/empresa',
   path: '/empresa',
@@ -82,6 +90,11 @@ const AppEstoqueRoute = AppEstoqueRouteImport.update({
   path: '/estoque',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppGruposUsuariosRoute = AppGruposUsuariosRouteImport.update({
+  id: '/grupos-usuarios',
+  path: '/grupos-usuarios',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppOrcamentosRoute = AppOrcamentosRouteImport.update({
   id: '/orcamentos',
   path: '/orcamentos',
@@ -90,6 +103,11 @@ const AppOrcamentosRoute = AppOrcamentosRouteImport.update({
 const AppPainelRoute = AppPainelRouteImport.update({
   id: '/painel',
   path: '/painel',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppPerfisRoute = AppPerfisRouteImport.update({
+  id: '/perfis',
+  path: '/perfis',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppProdutosRoute = AppProdutosRouteImport.update({
@@ -125,12 +143,15 @@ export interface FileRoutesByFullPath {
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
+  '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/empresa': typeof AppEmpresaRoute
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
+  '/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
+  '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
   '/tema': typeof AppTemaRoute
@@ -144,12 +165,15 @@ export interface FileRoutesByTo {
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
+  '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/empresa': typeof AppEmpresaRoute
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
   '/estoque': typeof AppEstoqueRoute
+  '/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
+  '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
   '/tema': typeof AppTemaRoute
@@ -165,12 +189,15 @@ export interface FileRoutesById {
   '/_app/clientes': typeof AppClientesRoute
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
+  '/_app/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/_app/empresa': typeof AppEmpresaRoute
   '/_app/entrada-nfe': typeof AppEntradaNfeRoute
   '/_app/equipe': typeof AppEquipeRoute
   '/_app/estoque': typeof AppEstoqueRoute
+  '/_app/grupos-usuarios': typeof AppGruposUsuariosRoute
   '/_app/orcamentos': typeof AppOrcamentosRoute
   '/_app/painel': typeof AppPainelRoute
+  '/_app/perfis': typeof AppPerfisRoute
   '/_app/produtos': typeof AppProdutosRoute
   '/_app/relatorios': typeof AppRelatoriosRoute
   '/_app/tema': typeof AppTemaRoute
@@ -186,12 +213,15 @@ export interface FileRouteTypes {
     | '/clientes'
     | '/configuracao'
     | '/conta'
+    | '/copia-usuarios'
     | '/empresa'
     | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
+    | '/grupos-usuarios'
     | '/orcamentos'
     | '/painel'
+    | '/perfis'
     | '/produtos'
     | '/relatorios'
     | '/tema'
@@ -205,12 +235,15 @@ export interface FileRouteTypes {
     | '/clientes'
     | '/configuracao'
     | '/conta'
+    | '/copia-usuarios'
     | '/empresa'
     | '/entrada-nfe'
     | '/equipe'
     | '/estoque'
+    | '/grupos-usuarios'
     | '/orcamentos'
     | '/painel'
+    | '/perfis'
     | '/produtos'
     | '/relatorios'
     | '/tema'
@@ -225,12 +258,15 @@ export interface FileRouteTypes {
     | '/_app/clientes'
     | '/_app/configuracao'
     | '/_app/conta'
+    | '/_app/copia-usuarios'
     | '/_app/empresa'
     | '/_app/entrada-nfe'
     | '/_app/equipe'
     | '/_app/estoque'
+    | '/_app/grupos-usuarios'
     | '/_app/orcamentos'
     | '/_app/painel'
+    | '/_app/perfis'
     | '/_app/produtos'
     | '/_app/relatorios'
     | '/_app/tema'
@@ -297,6 +333,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppContaRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/copia-usuarios': {
+      id: '/_app/copia-usuarios'
+      path: '/copia-usuarios'
+      fullPath: '/copia-usuarios'
+      preLoaderRoute: typeof AppCopiaUsuariosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/empresa': {
       id: '/_app/empresa'
       path: '/empresa'
@@ -325,6 +368,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEstoqueRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/grupos-usuarios': {
+      id: '/_app/grupos-usuarios'
+      path: '/grupos-usuarios'
+      fullPath: '/grupos-usuarios'
+      preLoaderRoute: typeof AppGruposUsuariosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/orcamentos': {
       id: '/_app/orcamentos'
       path: '/orcamentos'
@@ -337,6 +387,13 @@ declare module '@tanstack/react-router' {
       path: '/painel'
       fullPath: '/painel'
       preLoaderRoute: typeof AppPainelRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/perfis': {
+      id: '/_app/perfis'
+      path: '/perfis'
+      fullPath: '/perfis'
+      preLoaderRoute: typeof AppPerfisRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/produtos': {
@@ -382,12 +439,15 @@ interface AppRouteRouteChildren {
   AppClientesRoute: typeof AppClientesRoute
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
+  AppCopiaUsuariosRoute: typeof AppCopiaUsuariosRoute
   AppEmpresaRoute: typeof AppEmpresaRoute
   AppEntradaNfeRoute: typeof AppEntradaNfeRoute
   AppEquipeRoute: typeof AppEquipeRoute
   AppEstoqueRoute: typeof AppEstoqueRoute
+  AppGruposUsuariosRoute: typeof AppGruposUsuariosRoute
   AppOrcamentosRoute: typeof AppOrcamentosRoute
   AppPainelRoute: typeof AppPainelRoute
+  AppPerfisRoute: typeof AppPerfisRoute
   AppProdutosRoute: typeof AppProdutosRoute
   AppRelatoriosRoute: typeof AppRelatoriosRoute
   AppTemaRoute: typeof AppTemaRoute
@@ -398,12 +458,15 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppClientesRoute: AppClientesRoute,
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,
+  AppCopiaUsuariosRoute: AppCopiaUsuariosRoute,
   AppEmpresaRoute: AppEmpresaRoute,
   AppEntradaNfeRoute: AppEntradaNfeRoute,
   AppEquipeRoute: AppEquipeRoute,
   AppEstoqueRoute: AppEstoqueRoute,
+  AppGruposUsuariosRoute: AppGruposUsuariosRoute,
   AppOrcamentosRoute: AppOrcamentosRoute,
   AppPainelRoute: AppPainelRoute,
+  AppPerfisRoute: AppPerfisRoute,
   AppProdutosRoute: AppProdutosRoute,
   AppRelatoriosRoute: AppRelatoriosRoute,
   AppTemaRoute: AppTemaRoute,

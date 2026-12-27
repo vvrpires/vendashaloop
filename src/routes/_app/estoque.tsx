@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { usePermissoes } from "@/lib/use-permissoes";
 import { useEffect, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
@@ -36,6 +37,7 @@ function Stat({ label, value, hint = "", alerta = false }) {
 }
 
 export function EstoquePage() {
+  const permissao = usePermissoes();
   const [dados, setDados] = useState(null);
   const [movs, setMovs] = useState([]);
   const [filtro, setFiltro] = useState({ produtoId: "", tipo: "", de: "", ate: "" });
@@ -112,70 +114,72 @@ export function EstoquePage() {
         />
       </div>
 
-      <Card>
-        <p className="font-semibold">Movimentar estoque</p>
-        <form className="mt-3 grid gap-3 sm:grid-cols-6" onSubmit={onMovimentar}>
-          <div className="sm:col-span-2">
-            <Field label="Produto">
-              <SelectInput
-                value={form.produtoId}
-                onChange={(e) => setForm({ ...form, produtoId: e.target.value })}
-                required
-              >
-                <option value="">Selecione…</option>
-                {(dados?.itens ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.descricao} ({fmtQtd(item.saldo)} {item.unidade})
-                  </option>
-                ))}
+      {permissao.pode("estoque_movimentar") ? (
+        <Card>
+          <p className="font-semibold">Movimentar estoque</p>
+          <form className="mt-3 grid gap-3 sm:grid-cols-6" onSubmit={onMovimentar}>
+            <div className="sm:col-span-2">
+              <Field label="Produto">
+                <SelectInput
+                  value={form.produtoId}
+                  onChange={(e) => setForm({ ...form, produtoId: e.target.value })}
+                  required
+                >
+                  <option value="">Selecione…</option>
+                  {(dados?.itens ?? []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.descricao} ({fmtQtd(item.saldo)} {item.unidade})
+                    </option>
+                  ))}
+                </SelectInput>
+              </Field>
+            </div>
+            <Field label="Tipo">
+              <SelectInput value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
+                <option value="entrada">Entrada</option>
+                <option value="saida">Saída</option>
+                <option value="ajuste">Ajuste (balanço)</option>
               </SelectInput>
             </Field>
-          </div>
-          <Field label="Tipo">
-            <SelectInput value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
-              <option value="entrada">Entrada</option>
-              <option value="saida">Saída</option>
-              <option value="ajuste">Ajuste (balanço)</option>
-            </SelectInput>
-          </Field>
-          <Field label={form.tipo === "ajuste" ? "Saldo contado" : "Quantidade"}>
-            <TextInput
-              inputMode="decimal"
-              value={form.quantidade}
-              onChange={(e) => setForm({ ...form, quantidade: e.target.value.replace(/[^\d,.]/g, "") })}
-              required
-            />
-          </Field>
-          {form.tipo === "entrada" ? (
-            <Field label="Custo unitário">
-              <CampoMoeda
-                value={form.custoUnitario}
-                onChange={(e) => setForm({ ...form, custoUnitario: Number(e.target.value) })}
+            <Field label={form.tipo === "ajuste" ? "Saldo contado" : "Quantidade"}>
+              <TextInput
+                inputMode="decimal"
+                value={form.quantidade}
+                onChange={(e) => setForm({ ...form, quantidade: e.target.value.replace(/[^\d,.]/g, "") })}
+                required
               />
             </Field>
-          ) : (
-            <div className="hidden sm:block" />
-          )}
-          <Field label={form.tipo === "entrada" ? "Observação" : "Motivo"}>
-            <TextInput
-              value={form.motivo}
-              maxLength={240}
-              placeholder={form.tipo === "entrada" ? "Ex.: compra" : "Ex.: avaria, uso interno"}
-              onChange={(e) => setForm({ ...form, motivo: caixaAlta(e.target.value) })}
-            />
-          </Field>
-          <div className="flex items-end sm:col-span-6">
-            <Button type="submit" disabled={!form.produtoId || !form.quantidade}>
-              Registrar
-            </Button>
-            {produto && form.tipo === "ajuste" ? (
-              <span className="ml-3 text-xs text-muted">
-                Saldo atual: {fmtQtd(produto.saldo)} {produto.unidade}. O sistema lança a diferença.
-              </span>
-            ) : null}
-          </div>
-        </form>
-      </Card>
+            {form.tipo === "entrada" ? (
+              <Field label="Custo unitário">
+                <CampoMoeda
+                  value={form.custoUnitario}
+                  onChange={(e) => setForm({ ...form, custoUnitario: Number(e.target.value) })}
+                />
+              </Field>
+            ) : (
+              <div className="hidden sm:block" />
+            )}
+            <Field label={form.tipo === "entrada" ? "Observação" : "Motivo"}>
+              <TextInput
+                value={form.motivo}
+                maxLength={240}
+                placeholder={form.tipo === "entrada" ? "Ex.: compra" : "Ex.: avaria, uso interno"}
+                onChange={(e) => setForm({ ...form, motivo: caixaAlta(e.target.value) })}
+              />
+            </Field>
+            <div className="flex items-end sm:col-span-6">
+              <Button type="submit" disabled={!form.produtoId || !form.quantidade}>
+                Registrar
+              </Button>
+              {produto && form.tipo === "ajuste" ? (
+                <span className="ml-3 text-xs text-muted">
+                  Saldo atual: {fmtQtd(produto.saldo)} {produto.unidade}. O sistema lança a diferença.
+                </span>
+              ) : null}
+            </div>
+          </form>
+        </Card>
+      ) : null}
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
