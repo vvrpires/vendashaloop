@@ -664,3 +664,271 @@ export const estornarBaixaReceber = createServerFn({ method: "POST" })
       return estornarBaixa(sql, data.id, who.userId);
     });
   });
+
+// ---------------------------------------------------------------------------
+// rev.69: Contas a Pagar (tl_contas_pagar)
+// ---------------------------------------------------------------------------
+export const listPagar = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    return {
+      situacao: ["abertos", "atrasados", "pagos", "cancelados", "todos"].includes(row.situacao)
+        ? row.situacao
+        : "abertos",
+      busca: clip(row.busca, 80).toLowerCase(),
+      de: dataValida(row.de) ? String(row.de) : "",
+      ate: dataValida(row.ate) ? String(row.ate) : "",
+      categoriaId: Number(row.categoriaId) || 0,
+      formaId: Number(row.formaId) || 0,
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_pagar");
+    const { tem } = await import("@/lib/acesso.server");
+    const sql = await getSql();
+    const dia = hoje();
+    const busca = `%${data.busca}%`;
+    const rows = await sql`
+      select p.*, p.vencimento::text as venc, p.emissao::text as emi, coalesce(c.nome, '') as categoria,
+             coalesce(f.nome, '') as forma,
+             coalesce(n.numero || case when n.serie <> '' then '/' || n.serie else '' end, '') as nota
+      from cd_contas_pagar p
+      left join cd_categorias_financeiras c on c.id = p.categoria_id
+      left join cd_formas_pagamento f on f.id = p.forma_pagamento_id
+      left join cd_nfe_entrada n on n.id = p.nfe_entrada_id
+      where (${data.situacao} = 'todos'
+             or (${data.situacao} = 'abertos' and p.status in ('aberto', 'parcial'))
+             or (${data.situacao} = 'atrasados' and p.status in ('aberto', 'parcial') and p.vencimento < ${dia}::date)
+             or (${data.situacao} = 'pagos' and p.status = 'pago')
+             or (${data.situacao} = 'cancelados' and p.status = 'cancelado'))
+        and (${data.busca} = '' or lower(p.fornecedor_nome || ' ' || p.fornecedor_doc || ' ' || p.descricao || ' ' || p.documento) like ${busca})
+        and (${data.de} = '' or p.vencimento >= ${data.de || "1900-01-01"}::date)
+        and (${data.ate} = '' or p.vencimento <= ${data.ate || "2999-12-31"}::date)
+        and (${data.categoriaId} = 0 or p.categoria_id = ${data.categoriaId})
+        and (${data.formaId} = 0 or p.forma_pagamento_id = ${data.formaId})
+      order by case when p.status in ('aberto', 'parcial') then 0 else 1 end, p.vencimento, p.id
+      limit 500
+    `;
+    const resumo = (
+      await sql`
+      select coalesce(sum(valor - valor_pago) filter (where status in ('aberto', 'parcial')), 0) as a_pagar,
+             coalesce(sum(valor - valor_pago) filter (where status in ('aberto', 'parcial') and vencimento < ${dia}::date), 0) as atraso,
+             count(*) filter (where status in ('aberto', 'parcial') and vencimento < ${dia}::date)::int as qtd_atraso
+      from cd_contas_pagar`
+    )[0];
+    const mes = dia.slice(0, 7) + "-01";
+    const pago = (
+      await sql`select coalesce(sum(valor), 0) as v from cd_baixas_financeiras
+                where pagar_id is not null and estornada_em is null and data >= ${mes}::date`
+    )[0];
+    return {
+      hoje: dia,
+      pode: {
+        criar: tem(who, "contas_pagar_criar"),
+        editar: tem(who, "contas_pagar_editar"),
+        excluir: tem(who, "contas_pagar_excluir"),
+        baixar: tem(who, "contas_pagar_baixar"),
+        estornar: tem(who, "contas_pagar_estornar"),
+      },
+      resumo: {
+        aPagar: Number(resumo.a_pagar),
+        emAtraso: Number(resumo.atraso),
+        qtdAtraso: Number(resumo.qtd_atraso),
+        pagoMes: Number(pago.v),
+      },
+      titulos: rows.map((r) => ({
+        id: Number(r.id),
+        fornecedorId: r.fornecedor_id ? Number(r.fornecedor_id) : null,
+        fornecedor: String(r.fornecedor_nome ?? ""),
+        doc: String(r.fornecedor_doc ?? ""),
+        nota: String(r.nota ?? ""),
+        documento: String(r.documento ?? ""),
+        descricao: String(r.descricao ?? ""),
+        categoriaId: r.categoria_id ? Number(r.categoria_id) : null,
+        categoria: String(r.categoria ?? ""),
+        formaId: r.forma_pagamento_id ? Number(r.forma_pagamento_id) : null,
+        forma: String(r.forma ?? ""),
+        parcela: Number(r.parcela),
+        totalParcelas: Number(r.total_parcelas),
+        recorrente: Boolean(r.recorrencia_grupo),
+        emissao: String(r.emi),
+        vencimento: String(r.venc),
+        valor: Number(r.valor),
+        pago: Number(r.valor_pago),
+        saldo: Math.round((Number(r.valor) - Number(r.valor_pago)) * 100) / 100,
+        status: String(r.status),
+        atrasado: ["aberto", "parcial"].includes(r.status) && String(r.venc) < dia,
+        origem: String(r.origem),
+        motivo: String(r.motivo_cancelamento ?? ""),
+      })),
+    };
+  });
+
+export const opcoesPagar = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await acesso(context.userId, "contas_pagar");
+    const sql = await getSql();
+    const [fornecedores, categorias, formas, contas] = await Promise.all([
+      sql`select id, nome, documento from cd_fornecedores order by nome limit 2000`,
+      sql`select id, nome from cd_categorias_financeiras where tipo = 'despesa' and ativo order by nome`,
+      sql`select id, nome, conta_id from cd_formas_pagamento where ativo order by ordem, nome`,
+      sql`select id, nome, padrao from cd_contas_bancarias where ativo order by padrao desc, nome`,
+    ]);
+    return {
+      fornecedores: fornecedores.map((c) => ({
+        id: Number(c.id),
+        nome: String(c.nome),
+        doc: String(c.documento ?? ""),
+      })),
+      categorias: categorias.map((c) => ({ id: Number(c.id), nome: String(c.nome) })),
+      formas: formas.map((f) => ({
+        id: Number(f.id),
+        nome: String(f.nome),
+        contaId: f.conta_id ? Number(f.conta_id) : null,
+      })),
+      contas: contas.map((c) => ({ id: Number(c.id), nome: String(c.nome), padrao: Boolean(c.padrao) })),
+    };
+  });
+
+export const savePagar = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    if (!dataValida(row.vencimento)) throw new Error("Informe o vencimento.");
+    const descricao = caixaAlta(clip(row.descricao, 140));
+    if (!descricao) throw new Error("Informe a descrição.");
+    return {
+      id: Number(row.id) || 0,
+      fornecedorId: Number(row.fornecedorId) || 0,
+      fornecedorNome: caixaAlta(clip(row.fornecedorNome, 140)),
+      documento: clip(row.documento, 30),
+      descricao,
+      categoriaId: Number(row.categoriaId) || 0,
+      formaId: Number(row.formaId) || 0,
+      vencimento: String(row.vencimento),
+      valor: lerValor(row.valor),
+      // parcelar: divide o valor em N; repetir: N lançamentos do mesmo valor (despesa fixa)
+      modo: row.modo === "repetir" ? "repetir" : "parcelar",
+      vezes: Math.min(60, Math.max(1, Math.trunc(Number(row.vezes)) || 1)),
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, data.id ? "contas_pagar_editar" : "contas_pagar_criar");
+    const { dividir, somarMeses } = await import("@/lib/titulos.server");
+    return emTransacao(async (sql) => {
+      if (data.categoriaId) {
+        const c = (await sql`select tipo from cd_categorias_financeiras where id = ${data.categoriaId}`)[0];
+        if (c?.tipo !== "despesa") throw new Error("Escolha uma categoria de despesa.");
+      }
+      if (data.formaId && !(await sql`select 1 from cd_formas_pagamento where id = ${data.formaId}`)[0])
+        throw new Error("Forma de pagamento não encontrada.");
+      const forn = data.fornecedorId
+        ? (await sql`select id, nome, documento from cd_fornecedores where id = ${data.fornecedorId}`)[0]
+        : null;
+      if (data.fornecedorId && !forn) throw new Error("Fornecedor não encontrado.");
+      const nome = forn?.nome ?? data.fornecedorNome;
+      if (data.id) {
+        const t = (await sql`select * from cd_contas_pagar where id = ${data.id} for update`)[0];
+        if (!t) throw new Error("Título não encontrado.");
+        if (!["aberto", "parcial"].includes(t.status))
+          throw new Error("Só títulos em aberto podem ser editados.");
+        const livre = t.origem !== "nfe" && Number(t.valor_pago) === 0;
+        await sql`
+          update cd_contas_pagar set
+            descricao = ${t.origem === "nfe" ? t.descricao : data.descricao},
+            documento = ${t.origem === "nfe" ? t.documento : data.documento},
+            categoria_id = ${data.categoriaId || null}, forma_pagamento_id = ${data.formaId || null},
+            vencimento = ${data.vencimento}, valor = ${livre ? data.valor : t.valor},
+            fornecedor_id = ${t.origem === "nfe" ? t.fornecedor_id : (forn?.id ?? null)},
+            fornecedor_nome = ${t.origem === "nfe" ? t.fornecedor_nome : nome},
+            fornecedor_doc = ${t.origem === "nfe" ? t.fornecedor_doc : (forn?.documento ?? "")}
+          where id = ${data.id}
+        `;
+        return { ok: true, ids: [data.id] };
+      }
+      const n = data.vezes;
+      const valores = data.modo === "repetir" ? Array(n).fill(data.valor) : dividir(data.valor, n);
+      const grupo =
+        data.modo === "repetir" && n > 1
+          ? `R${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+          : null;
+      const ids = [];
+      for (let i = 0; i < n; i += 1) {
+        const r = await sql`
+          insert into cd_contas_pagar (fornecedor_id, fornecedor_nome, fornecedor_doc, documento, descricao, categoria_id,
+            forma_pagamento_id, parcela, total_parcelas, recorrencia_grupo, vencimento, valor, origem, usuario_id)
+          values (${forn?.id ?? null}, ${nome}, ${forn?.documento ?? ""}, ${data.documento}, ${data.descricao},
+                  ${data.categoriaId || null}, ${data.formaId || null}, ${i + 1}, ${n}, ${grupo},
+                  ${somarMeses(data.vencimento, i)}, ${valores[i]}, ${grupo ? "recorrente" : "manual"}, ${who.userId})
+          returning id
+        `;
+        ids.push(Number(r[0].id));
+      }
+      return { ok: true, ids };
+    });
+  });
+
+export const cancelarPagar = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const motivo = caixaAlta(clip(input?.motivo, 200));
+    if (motivo.length < 3) throw new Error("Informe o motivo do cancelamento.");
+    return { id: Number(input?.id) || 0, motivo, futuras: input?.futuras === true };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_pagar_excluir");
+    return emTransacao(async (sql) => {
+      const t = (await sql`select * from cd_contas_pagar where id = ${data.id} for update`)[0];
+      if (!t) throw new Error("Título não encontrado.");
+      if (t.status === "cancelado") throw new Error("Este título já está cancelado.");
+      if (t.origem === "nfe")
+        throw new Error("Título de NF-e é cancelado pelo estorno da nota em Entrada de NF-e.");
+      if (Number(t.valor_pago) > 0) throw new Error("Estorne os pagamentos antes de cancelar o título.");
+      // recorrente: pode cancelar esta e as próximas em aberto (ex.: contrato encerrado)
+      const r =
+        data.futuras && t.recorrencia_grupo
+          ? await sql`
+            update cd_contas_pagar set status = 'cancelado', cancelado_em = now(), cancelado_por = ${who.userId},
+              motivo_cancelamento = ${data.motivo}
+            where recorrencia_grupo = ${t.recorrencia_grupo} and parcela >= ${t.parcela} and status = 'aberto'
+              and valor_pago = 0
+            returning id`
+          : await sql`
+            update cd_contas_pagar set status = 'cancelado', cancelado_em = now(), cancelado_por = ${who.userId},
+              motivo_cancelamento = ${data.motivo}
+            where id = ${data.id} returning id`;
+      return { ok: true, cancelados: r.length };
+    });
+  });
+
+export const baixarPagar = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(lerBaixa)
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_pagar_baixar");
+    if (data.juros < 0 || data.desconto < 0) throw new Error("Juros e desconto não podem ser negativos.");
+    const { baixarTitulo } = await import("@/lib/titulos.server");
+    return emTransacao((sql) =>
+      baixarTitulo(sql, "pagar", {
+        ...data,
+        formaId: data.formaId || null,
+        usuarioId: who.userId,
+        origem: "manual",
+      }),
+    );
+  });
+
+export const estornarBaixaPagar = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: Number(input?.id) || 0 }))
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_pagar_estornar");
+    const { estornarBaixa } = await import("@/lib/titulos.server");
+    return emTransacao(async (sql) => {
+      const b = (await sql`select pagar_id from cd_baixas_financeiras where id = ${data.id}`)[0];
+      if (!b?.pagar_id) throw new Error("Baixa não encontrada.");
+      return estornarBaixa(sql, data.id, who.userId);
+    });
+  });

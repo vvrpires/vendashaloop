@@ -34,3 +34,18 @@ Cada revisão do módulo registra aqui o que foi testado. Os testes chamam as se
 | Mudar total/parcelas/forma de venda com recebimento | recusado; sem recebimento, as parcelas são refeitas |
 | Título de venda | só é cancelado pela venda; valor e cliente não podem ser editados no Financeiro |
 | Venda nova marcada como "Pago" | baixa automática na conta da forma de pagamento (Dinheiro → Caixa físico) |
+
+## rev.69 — Contas a Pagar e duplicatas da Entrada de NF-e
+
+| Teste | Resultado |
+|---|---|
+| Vendedor (vend1) e Vendedor+Almoxarifado (vend4) chamam `listPagar` e `baixarPagar` | **403** |
+| Financeiro (vend3) | 200 (permitido) |
+| XML com `<!DOCTYPE>`/`<!ENTITY SYSTEM "file:///etc/passwd">` (XXE) na Entrada de NF-e | recusado antes de ler: "XML com DOCTYPE/ENTITY não é aceito." |
+| Duplicatas `<cobr><dup>` | 3 títulos com número, vencimento e valor da nota; soma diferente do total é recusada |
+| Pagar com o caixa físico sem saldo | recusado com o saldo atual |
+| Reenviar a baixa de título já pago | recusado: "Este título já está quitado." |
+| Estornar a NF-e com duplicata paga | recusado: "Estorne os pagamentos antes." |
+| Estornar o pagamento e depois a NF-e | títulos da nota ficam "cancelado" com o motivo do estorno |
+| Título da NF-e | só é cancelado pelo estorno da nota; valor e fornecedor não mudam no Financeiro |
+| Despesa fixa 12 meses; cancelar o mês 3 "e os próximos" | 10 cancelados, 2 ficam em aberto |

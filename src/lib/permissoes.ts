@@ -71,6 +71,21 @@ export const MATRIZ: LinhaPermissao[] = [
     ],
   },
   {
+    tela: "tl_contas_pagar",
+    nome: "Contas a Pagar",
+    modulo: "Financeiro",
+    acoes: {
+      ver: "contas_pagar",
+      criar: "contas_pagar_criar",
+      editar: "contas_pagar_editar",
+      excluir: "contas_pagar_excluir",
+    },
+    extras: [
+      { id: "contas_pagar_baixar", nome: "Dar baixa (pagar)" },
+      { id: "contas_pagar_estornar", nome: "Estornar pagamento" },
+    ],
+  },
+  {
     tela: "tl_contas_bancarias",
     nome: "Contas e Caixas",
     modulo: "Financeiro",

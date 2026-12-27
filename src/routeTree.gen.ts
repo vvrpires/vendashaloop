@@ -19,6 +19,7 @@ import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
 import { Route as AppContasBancariasRouteImport } from './routes/_app/contas-bancarias'
+import { Route as AppContasPagarRouteImport } from './routes/_app/contas-pagar'
 import { Route as AppContasReceberRouteImport } from './routes/_app/contas-receber'
 import { Route as AppCopiaUsuariosRouteImport } from './routes/_app/copia-usuarios'
 import { Route as AppEmailRouteImport } from './routes/_app/email'
@@ -88,6 +89,11 @@ const AppContaRoute = AppContaRouteImport.update({
 const AppContasBancariasRoute = AppContasBancariasRouteImport.update({
   id: '/contas-bancarias',
   path: '/contas-bancarias',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppContasPagarRoute = AppContasPagarRouteImport.update({
+  id: '/contas-pagar',
+  path: '/contas-pagar',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppContasReceberRoute = AppContasReceberRouteImport.update({
@@ -206,6 +212,7 @@ export interface FileRoutesByFullPath {
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/contas-bancarias': typeof AppContasBancariasRoute
+  '/contas-pagar': typeof AppContasPagarRoute
   '/contas-receber': typeof AppContasReceberRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/email': typeof AppEmailRoute
@@ -238,6 +245,7 @@ export interface FileRoutesByTo {
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/contas-bancarias': typeof AppContasBancariasRoute
+  '/contas-pagar': typeof AppContasPagarRoute
   '/contas-receber': typeof AppContasReceberRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/email': typeof AppEmailRoute
@@ -272,6 +280,7 @@ export interface FileRoutesById {
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
   '/_app/contas-bancarias': typeof AppContasBancariasRoute
+  '/_app/contas-pagar': typeof AppContasPagarRoute
   '/_app/contas-receber': typeof AppContasReceberRoute
   '/_app/copia-usuarios': typeof AppCopiaUsuariosRoute
   '/_app/email': typeof AppEmailRoute
@@ -306,6 +315,7 @@ export interface FileRouteTypes {
     | '/configuracao'
     | '/conta'
     | '/contas-bancarias'
+    | '/contas-pagar'
     | '/contas-receber'
     | '/copia-usuarios'
     | '/email'
@@ -338,6 +348,7 @@ export interface FileRouteTypes {
     | '/configuracao'
     | '/conta'
     | '/contas-bancarias'
+    | '/contas-pagar'
     | '/contas-receber'
     | '/copia-usuarios'
     | '/email'
@@ -371,6 +382,7 @@ export interface FileRouteTypes {
     | '/_app/configuracao'
     | '/_app/conta'
     | '/_app/contas-bancarias'
+    | '/_app/contas-pagar'
     | '/_app/contas-receber'
     | '/_app/copia-usuarios'
     | '/_app/email'
@@ -472,6 +484,13 @@ declare module '@tanstack/react-router' {
       path: '/contas-bancarias'
       fullPath: '/contas-bancarias'
       preLoaderRoute: typeof AppContasBancariasRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/contas-pagar': {
+      id: '/_app/contas-pagar'
+      path: '/contas-pagar'
+      fullPath: '/contas-pagar'
+      preLoaderRoute: typeof AppContasPagarRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/contas-receber': {
@@ -632,6 +651,7 @@ interface AppRouteRouteChildren {
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
   AppContasBancariasRoute: typeof AppContasBancariasRoute
+  AppContasPagarRoute: typeof AppContasPagarRoute
   AppContasReceberRoute: typeof AppContasReceberRoute
   AppCopiaUsuariosRoute: typeof AppCopiaUsuariosRoute
   AppEmailRoute: typeof AppEmailRoute
@@ -661,6 +681,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,
   AppContasBancariasRoute: AppContasBancariasRoute,
+  AppContasPagarRoute: AppContasPagarRoute,
   AppContasReceberRoute: AppContasReceberRoute,
   AppCopiaUsuariosRoute: AppCopiaUsuariosRoute,
   AppEmailRoute: AppEmailRoute,

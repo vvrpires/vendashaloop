@@ -33,6 +33,7 @@ const NOMES = {
   cd_transferencias_bancarias: "Transferências entre contas",
   cd_movimentos_financeiros: "Movimentos financeiros",
   cd_contas_receber: "Contas a receber",
+  cd_contas_pagar: "Contas a pagar",
   cd_baixas_financeiras: "Baixas financeiras",
   user: "Usuários",
 };

@@ -100,6 +100,16 @@ export const TELAS: Tela[] = [
     menuLateral: true,
   },
   {
+    code: "tl_contas_pagar",
+    name: "Contas a Pagar",
+    menu: "Contas a Pagar",
+    route: "/contas-pagar",
+    modulo: "financeiro",
+    perm: "contas_pagar",
+    icone: "pagar",
+    menuLateral: true,
+  },
+  {
     code: "tl_contas_bancarias",
     name: "Contas e Caixas",
     menu: "Contas e Caixas",

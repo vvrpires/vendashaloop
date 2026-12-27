@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { comCarregando } from "@/lib/carregando";
+import { listFormasPagamento } from "@/lib/financeiro.functions";
 import { caixaAlta } from "@/lib/mascaras";
 import { brl } from "@/lib/money";
 import { mascaraDocumento as formatarDocumento } from "@/lib/mascaras";
@@ -68,6 +69,13 @@ export function EntradaNfePage() {
   // rev.64: local de estoque que recebe a nota (os que o usuário movimenta)
   const [locais, setLocais] = useState([]);
   const [localId, setLocalId] = useState("");
+  // rev.69: formas de pagamento para as contas a pagar da nota
+  const [formas, setFormas] = useState([]);
+  useEffect(() => {
+    listFormasPagamento()
+      .then((f) => setFormas(f.filter((x) => x.ativo)))
+      .catch(() => setFormas([]));
+  }, []);
   useEffect(() => {
     meusLocais()
       .then((lista) => {
@@ -117,7 +125,14 @@ export function EntradaNfePage() {
     try {
       const xml = await file.text();
       const nota = await comCarregando("Lendo o XML da NF-e...", () => lerXmlEntrada({ data: { xml } }));
-      setForm({ origem: "xml", xml, cabecalho: nota, avisos: nota.avisos, itens: prepararItens(nota.itens) });
+      setForm({
+        origem: "xml",
+        xml,
+        cabecalho: nota,
+        avisos: nota.avisos,
+        itens: prepararItens(nota.itens),
+        pagar: { gerar: true, formaId: "", dups: nota.duplicatas ?? [] },
+      });
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Não foi possível ler o XML.");
     }
@@ -132,6 +147,7 @@ export function EntradaNfePage() {
       avisos: [],
       cabecalho: { numero: "", serie: "", emissao: "", fornecedorNome: "", fornecedorCnpj: "", chave: "" },
       itens: [itemManual()],
+      pagar: { gerar: true, formaId: "", dups: [] },
     });
   }
 
@@ -168,6 +184,9 @@ export function EntradaNfePage() {
             estoqueId: localId,
             xml: form.xml,
             cabecalho: form.cabecalho,
+            gerarPagar: form.pagar?.gerar !== false,
+            formaId: form.pagar?.formaId || "",
+            duplicatas: form.pagar?.dups ?? [],
             itens: form.itens.map((item) => ({
               ...item,
               produtoId: item.produtoId === NOVO ? "" : item.produtoId,
@@ -505,6 +524,149 @@ export function EntradaNfePage() {
                 Adicionar item
               </Button>
             ) : null}
+            {/* rev.69: contas a pagar geradas pela nota */}
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-sm font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={form.pagar?.gerar !== false}
+                    onChange={(e) => setForm({ ...form, pagar: { ...form.pagar, gerar: e.target.checked } })}
+                  />
+                  Gerar contas a pagar
+                </label>
+                {form.pagar?.gerar !== false ? (
+                  <div className="flex items-end gap-2">
+                    <Field label="Forma de pagamento">
+                      <SelectInput
+                        aria-label="Forma de pagamento das duplicatas"
+                        value={form.pagar?.formaId ?? ""}
+                        onChange={(e) =>
+                          setForm({ ...form, pagar: { ...form.pagar, formaId: e.target.value } })
+                        }
+                      >
+                        <option value="">Não definida</option>
+                        {formas.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.nome}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </Field>
+                  </div>
+                ) : null}
+              </div>
+              {form.pagar?.gerar !== false ? (
+                <div className="mt-2 text-sm">
+                  {!form.pagar?.dups?.length ? (
+                    <p className="text-muted">
+                      Uma conta à vista no valor da nota, com vencimento na emissão.{" "}
+                      {form.origem === "xml" ? "A nota não tem duplicatas (<cobr>). " : ""}
+                    </p>
+                  ) : (
+                    <table className="w-full max-w-2xl">
+                      <thead>
+                        <tr className="text-left text-muted">
+                          <th className="py-1 pr-2">Duplicata</th>
+                          <th className="py-1 pr-2">Vencimento</th>
+                          <th className="py-1 pr-2">Valor</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {form.pagar.dups.map((d, i) => {
+                          const mudar = (m) => {
+                            const dups = form.pagar.dups.slice();
+                            dups[i] = { ...d, ...m };
+                            setForm({ ...form, pagar: { ...form.pagar, dups } });
+                          };
+                          return (
+                            <tr key={i}>
+                              <td className="py-1 pr-2">
+                                <TextInput
+                                  aria-label={`Número da duplicata ${i + 1}`}
+                                  value={d.numero}
+                                  onChange={(e) => mudar({ numero: e.target.value.slice(0, 20) })}
+                                />
+                              </td>
+                              <td className="py-1 pr-2">
+                                <TextInput
+                                  type="date"
+                                  aria-label={`Vencimento da duplicata ${i + 1}`}
+                                  value={d.vencimento}
+                                  onChange={(e) => mudar({ vencimento: e.target.value })}
+                                />
+                              </td>
+                              <td className="py-1 pr-2">
+                                <CampoMoeda
+                                  aria-label={`Valor da duplicata ${i + 1}`}
+                                  value={d.valor}
+                                  onChange={(e) => mudar({ valor: Number(e.target.value) })}
+                                />
+                              </td>
+                              <td className="py-1">
+                                <Button
+                                  variant="quiet"
+                                  type="button"
+                                  onClick={() =>
+                                    setForm({
+                                      ...form,
+                                      pagar: {
+                                        ...form.pagar,
+                                        dups: form.pagar.dups.filter((_, j) => j !== i),
+                                      },
+                                    })
+                                  }
+                                >
+                                  Remover
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <Button
+                      variant="quiet"
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          pagar: {
+                            ...form.pagar,
+                            dups: [
+                              ...(form.pagar?.dups ?? []),
+                              {
+                                numero: String((form.pagar?.dups?.length ?? 0) + 1).padStart(3, "0"),
+                                vencimento: form.cabecalho.emissao || new Date().toISOString().slice(0, 10),
+                                valor: 0,
+                              },
+                            ],
+                          },
+                        })
+                      }
+                    >
+                      Adicionar duplicata
+                    </Button>
+                    {form.pagar?.dups?.length ? (
+                      <span
+                        className={
+                          Math.round(form.pagar.dups.reduce((t, d) => t + Number(d.valor || 0), 0) * 100) ===
+                          Math.round((Number(form.cabecalho.valorTotal) || totalItens) * 100)
+                            ? "text-muted"
+                            : "text-danger"
+                        }
+                      >
+                        Soma {brl(form.pagar.dups.reduce((t, d) => t + Number(d.valor || 0), 0))} de{" "}
+                        {brl(Number(form.cabecalho.valorTotal) || totalItens)}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
               <p className="text-sm text-muted">
                 {form.itens.length} {form.itens.length === 1 ? "item" : "itens"} · custo total{" "}

@@ -2332,6 +2332,8 @@ function textoXml(valor) {
 function lerNfeCompra(xml) {
   const texto = String(xml ?? "").trim();
   if (!texto) throw new Error("Arquivo XML vazio.");
+  // rev.69: NF-e não usa DTD; recusar DOCTYPE/ENTITY evita expansão de entidades e XXE
+  if (/<!DOCTYPE|<!ENTITY/i.test(texto)) throw new Error("XML com DOCTYPE/ENTITY não é aceito.");
   let doc;
   try {
     doc = new XMLParser({
@@ -2339,7 +2341,7 @@ function lerNfeCompra(xml) {
       attributeNamePrefix: "@_",
       removeNSPrefix: true,
       parseTagValue: false,
-      isArray: (nome) => nome === "det",
+      isArray: (nome) => nome === "det" || nome === "dup",
     }).parse(texto);
   } catch {
     throw new Error("Não consegui ler o arquivo. Confira se é o XML da NF-e.");
@@ -2396,6 +2398,14 @@ function lerNfeCompra(xml) {
     valorTotal: r2(textoXml(inf.total?.ICMSTot?.vNF)),
     situacao: textoXml(prot?.cStat),
     motivoSituacao: textoXml(prot?.xMotivo),
+    // rev.69: duplicatas (<cobr><dup>) viram as contas a pagar
+    duplicatas: (inf.cobr?.dup ?? [])
+      .map((d) => ({
+        numero: textoXml(d?.nDup).trim().slice(0, 20),
+        vencimento: textoXml(d?.dVenc).slice(0, 10),
+        valor: r2(textoXml(d?.vDup)),
+      }))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento) && d.valor > 0),
     itens,
   };
 }
@@ -2492,9 +2502,21 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
     });
     if (!itens.length) throw new Error("Inclua ao menos um item.");
     const estoqueId = clip(row.estoqueId, 12);
+    // rev.69: duplicatas que viram contas a pagar
+    const duplicatas = (Array.isArray(row.duplicatas) ? row.duplicatas : []).slice(0, 60).map((d, i) => {
+      const valor = r2(d?.valor);
+      const vencimento = String(d?.vencimento ?? "");
+      if (!(valor > 0)) throw new Error(`Duplicata ${i + 1}: valor precisa ser maior que zero.`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento) || Number.isNaN(Date.parse(vencimento)))
+        throw new Error(`Duplicata ${i + 1}: vencimento inválido.`);
+      return { numero: clip(d?.numero, 20), vencimento, valor };
+    });
     return {
       origem,
       estoqueId,
+      gerarPagar: row.gerarPagar !== false,
+      formaId: Number(row.formaId) || 0,
+      duplicatas,
       xml,
       cabecalho: {
         chave: so(cab.chave).slice(0, 44),
@@ -2556,11 +2578,50 @@ export const confirmarEntrada = createServerFn({ method: "POST" })
           `
         )[0];
         // rev.67: fornecedor entra (ou é atualizado) no cadastro de fornecedores
-        if (cab.fornecedorCnpj)
-          await sql`
+        const fornecedor = cab.fornecedorCnpj
+          ? (
+              await sql`
             insert into cd_fornecedores (documento, nome) values (${cab.fornecedorCnpj}, ${cab.fornecedorNome || cab.fornecedorCnpj})
             on conflict (documento) do update set nome = excluded.nome
-          `;
+            returning id`
+            )[0]
+          : null;
+        // rev.69: contas a pagar das duplicatas (sem duplicata: uma à vista no valor da nota)
+        if (data.gerarPagar) {
+          // lançamento manual não tem o total da nota: vale a soma dos itens
+          const totalNota =
+            cab.valorTotal > 0 ? cab.valorTotal : r2(data.itens.reduce((t, i) => t + num(i.total), 0));
+          const dups = data.duplicatas.length
+            ? data.duplicatas
+            : [
+                {
+                  numero: "",
+                  vencimento: cab.emissao || new Date().toISOString().slice(0, 10),
+                  valor: totalNota,
+                },
+              ];
+          const soma = Math.round(dups.reduce((t, d) => t + d.valor, 0) * 100);
+          if (!(totalNota > 0)) throw new Error("Informe o valor da nota para gerar as contas a pagar.");
+          if (soma !== Math.round(totalNota * 100))
+            throw new Error(
+              `A soma das duplicatas (${(soma / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}) é diferente do total da nota (${totalNota.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}).`,
+            );
+          const categoria = (
+            await sql`select id from cd_categorias_financeiras where tipo = 'despesa' and nome = 'COMPRAS DE MERCADORIA'`
+          )[0];
+          const rotuloNota = cab.serie ? `${cab.numero}/${cab.serie}` : cab.numero;
+          for (const [i, d] of dups.entries()) {
+            await sql`
+              insert into cd_contas_pagar (fornecedor_id, fornecedor_nome, fornecedor_doc, nfe_entrada_id, documento,
+                descricao, categoria_id, forma_pagamento_id, parcela, total_parcelas, emissao, vencimento, valor, origem,
+                usuario_id)
+              values (${fornecedor?.id ?? null}, ${cab.fornecedorNome}, ${cab.fornecedorCnpj}, ${nota.id},
+                      ${d.numero || String(i + 1).padStart(3, "0")}, ${`NF-E ${rotuloNota}`}, ${categoria?.id ?? null},
+                      ${data.formaId || null}, ${i + 1}, ${dups.length}, ${cab.emissao || new Date().toISOString().slice(0, 10)},
+                      ${d.vencimento}, ${d.valor}, 'nfe', ${who.userId})
+            `;
+          }
+        }
         let novos = 0;
         for (const item of data.itens) {
           const custo = item.total / item.quantidade;
@@ -2686,6 +2747,17 @@ export const estornarEntrada = createServerFn({ method: "POST" })
       const nota = (await sql`select * from cd_nfe_entrada where id = ${data.id} for update`)[0];
       if (!nota) throw new Error("Entrada não encontrada.");
       if (nota.status !== "lancada") throw new Error("Esta entrada já foi estornada.");
+      // rev.69: com conta a pagar já paga (total ou parcial), não estorna
+      const pagas = await sql`
+        select 1 from cd_contas_pagar where nfe_entrada_id = ${data.id} and status <> 'cancelado' and valor_pago > 0 limit 1
+      `;
+      if (pagas[0])
+        throw new Error("Esta nota já tem pagamento lançado no Contas a Pagar. Estorne os pagamentos antes.");
+      await sql`
+        update cd_contas_pagar set status = 'cancelado', cancelado_em = now(), cancelado_por = ${who.userId},
+          motivo_cancelamento = ${`ESTORNO DA NF-E: ${data.motivo}`}
+        where nfe_entrada_id = ${data.id} and status <> 'cancelado'
+      `;
       const rotulo = nota.serie ? `${nota.numero}/${nota.serie}` : nota.numero;
       const movs = await sql`
         select produto_id, estoque_id, sum(quantidade) as quantidade from cd_estoque_movimentos
