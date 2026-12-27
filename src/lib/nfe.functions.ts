@@ -18,7 +18,6 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
 import { num } from "@/lib/money";
 import { pode } from "@/lib/permissoes";
-import { caminhoCertificado, certificadoAusente } from "@/lib/certificado.functions";
 import { documentoValido } from "@/lib/documento";
 
 function digits$1(value) {
@@ -42,22 +41,11 @@ function codigoNacional(codigo) {
     "No catálogo, o código do serviço precisa ter 6 dígitos da lista nacional. Exemplo: 010701.",
   );
 }
-function certificate() {
-  const file = caminhoCertificado();
-  const senha = process.env.NFE_CERT_PASSWORD || "";
-  if (!senha || !existsSync(file)) throw new Error(certificadoAusente());
-  const pfx = readFileSync(file);
-  const asn1 = forge.asn1.fromDer(forge.util.createBuffer(pfx.toString("binary")));
-  const p12 = forge.pkcs12.pkcs12FromAsn1(asn1, senha);
-  const keyBag = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[
-    forge.pki.oids.pkcs8ShroudedKeyBag
-  ]?.[0];
-  const certBag = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag]?.[0];
-  if (!keyBag?.key || !certBag?.cert) throw new Error("Não foi possível ler o certificado A1.");
-  return {
-    key: forge.pki.privateKeyToPem(keyBag.key),
-    cert: forge.pki.certificateToPem(certBag.cert),
-  };
+// rev.65: certificado ativo vem do banco (Gestão de TI › Certificados)
+async function certificate() {
+  const { certificadoAtivo } = await import("@/lib/certificado.server");
+  const { key, cert } = await certificadoAtivo();
+  return { key, cert };
 }
 function sign(xmlText, id, key, cert) {
   const sig = new SignedXml({
@@ -133,7 +121,7 @@ function mensagemErro(payload) {
   return payload.replace(/\s+/g, " ").slice(0, 500);
 }
 async function emitirNfseNacional(nota) {
-  const { key, cert } = certificate();
+  const { key, cert } = await certificate();
   const cnpj = digits$1(nota.cnpj);
   const doc = digits$1(nota.tomadorDoc);
   const data = isoDate(nota.data);
@@ -191,15 +179,12 @@ async function emitirNfseNacional(nota) {
 function digits(value) {
   return value.replace(/\D/g, "");
 }
-function cert() {
-  const path = caminhoCertificado();
-  const fallback = `${process.cwd()}/.data/certificado.pfx`;
-  const file = existsSync(path) ? path : fallback;
-  const senha = process.env.NFE_CERT_PASSWORD || "";
-  if (!senha || !existsSync(file)) throw new Error(certificadoAusente());
+async function cert() {
+  const { certificadoAtivo } = await import("@/lib/certificado.server");
+  const atual = await certificadoAtivo();
   return {
-    certificadoBase64: readFileSync(file).toString("base64"),
-    certificadoSenha: senha,
+    certificadoBase64: atual.pfxBase64,
+    certificadoSenha: atual.senha,
   };
 }
 function payMethod(pagamento) {
@@ -208,9 +193,9 @@ function payMethod(pagamento) {
   return "pix";
 }
 // rev.52: dados fiscais da empresa (reaproveitados na emissão, no cancelamento e na inutilização)
-function baseFiscal(emp) {
+async function baseFiscal(emp) {
   if (!emp || !String(emp.nome ?? "").trim())
-    throw new Error("Cadastre a empresa em Minha empresa antes de emitir a nota.");
+    throw new Error("Cadastre a empresa em Gestão de TI › Cadastro da Empresa antes de emitir a nota.");
   const cnpj = digits(String(emp.cnpj ?? ""));
   if (cnpj.length !== 14) throw new Error("CNPJ da empresa inválido.");
   const ambiente = emp.ambiente === "producao" ? "producao" : "homologacao";
@@ -226,7 +211,7 @@ function baseFiscal(emp) {
     numero: String(emp.numero_end || "S/N"),
     bairro: String(emp.bairro || ""),
     crt: emp.crt === "2" || emp.crt === "3" ? emp.crt : "1",
-    ...cert(),
+    ...(await cert()),
   };
   return { ambiente, base, cnpj };
 }
@@ -247,7 +232,7 @@ function configNfe(emp, base, numeroNf) {
   };
   if (!config.responsavelTecnico.email.includes("@") || config.responsavelTecnico.fone.length < 6)
     throw new Error(
-      "Preencha e-mail e telefone em Minha empresa. A SEFAZ do Tocantins exige o responsável técnico.",
+      "Preencha e-mail e telefone em Gestão de TI › Cadastro da Empresa. A SEFAZ do Tocantins exige o responsável técnico.",
     );
   return config;
 }
@@ -298,7 +283,7 @@ export const emitirNota = createServerFn({ method: "POST" })
     if (String(row.status) !== "venda") throw new Error("Confirme a venda antes de emitir a nota.");
     const emp = (await sql`select * from cd_empresa where id = 1`)[0];
     if (!emp || !String(emp.nome ?? "").trim())
-      throw new Error("Cadastre a empresa em Minha empresa antes de emitir a nota.");
+      throw new Error("Cadastre a empresa em Gestão de TI › Cadastro da Empresa antes de emitir a nota.");
     const cnpj = digits(String(emp.cnpj ?? ""));
     if (cnpj.length !== 14) throw new Error("CNPJ da empresa inválido.");
     const doc = digits(String(row.cliente_doc ?? ""));
@@ -333,13 +318,19 @@ export const emitirNota = createServerFn({ method: "POST" })
       Math.round(itensServico.reduce((soma, item) => soma + valorItem(item), 0) * fator * 100) / 100;
     const totalProdutos = Math.round(brutoProdutos * fator * 100) / 100;
     const descontoProdutos = Math.round((brutoProdutos - totalProdutos) * 100) / 100;
-    const { ambiente, base } = baseFiscal(emp);
+    // rev.65: trava por tipo de item, também no servidor (a tela já desabilita o botão)
+    const temProduto = itens.some(ehProduto);
+    if (data.tipo === "nfe" && !temProduto)
+      throw new Error("NF-e disponível apenas para vendas com produtos.");
+    if (data.tipo === "nfse" && !itensServico.length)
+      throw new Error("NFS-e disponível apenas para vendas com serviços.");
+    const { ambiente, base } = await baseFiscal(emp);
     if (base.cep.length !== 8 || !base.logradouro || !base.bairro)
-      throw new Error("Preencha CEP, logradouro e bairro em Minha empresa.");
+      throw new Error("Preencha CEP, logradouro e bairro em Gestão de TI › Cadastro da Empresa.");
     if (data.tipo === "nfse") {
       if (await notaAtiva(sql, data.id, "nfse")) throw new Error("Este orçamento já tem NFS-e.");
       const im = digits(String(emp.im ?? ""));
-      if (!im) throw new Error("Informe a inscrição municipal em Minha empresa.");
+      if (!im) throw new Error("Informe a inscrição municipal em Gestão de TI › Cadastro da Empresa.");
       if (!itensServico.length || totalServicos <= 0)
         throw new Error(
           "Não há serviço no orçamento. A NFS-e é só para serviços (no Catálogo, tipo Serviço).",
@@ -518,7 +509,7 @@ function getJson(url, key, certPem) {
 
 /** Busca na Sefin o XML de uma NFS-e já autorizada (para notas emitidas antes de o sistema guardar o XML). */
 async function buscarXmlNfse(chave, ambiente) {
-  const { key, cert: certPem } = certificate();
+  const { key, cert: certPem } = await certificate();
   const resposta = await getJson(`${urlSefin(ambiente)}/nfse/${encodeURIComponent(chave)}`, key, certPem);
   if (resposta.status !== 200) throw new Error(mensagemErro(resposta.body) || "A NFS-e não foi encontrada.");
   const json = JSON.parse(resposta.body);
@@ -577,7 +568,7 @@ function montarProcEventoNfe(eventoXml, respostaXml) {
 
 /** Consulta a NF-e na SEFAZ (SVRS) e devolve o procEventoNFe do cancelamento (tpEvento 110111). */
 async function buscarCancelamentoNfe(chave, ambiente) {
-  const { key, cert: certPem } = certificate();
+  const { key, cert: certPem } = await certificate();
   const tpAmb = ambiente === "producao" ? "1" : "2";
   const url =
     ambiente === "producao"
@@ -624,6 +615,89 @@ async function notaDoUsuario(sql, userId, notaId) {
   return nota;
 }
 
+// rev.65: Financeiro › Emissão de NF-e/NFS-e — vendas confirmadas, com o que cada uma pode emitir
+export const listarVendasNota = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const row = input ?? {};
+    return {
+      busca: String(row.busca ?? "")
+        .trim()
+        .slice(0, 80),
+      situacao: ["pendente", "emitida", "todas"].includes(row.situacao) ? row.situacao : "todas",
+      de: /^\d{4}-\d{2}-\d{2}$/.test(String(row.de ?? "")) ? String(row.de) : "",
+      ate: /^\d{4}-\d{2}-\d{2}$/.test(String(row.ate ?? "")) ? String(row.ate) : "",
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const who = (
+      await sql`
+      select p.role,
+             (select coalesce(string_agg(pf.permissoes, ','), '') from cd_usuario_perfis up
+                join cd_perfis pf on pf.id = up.perfil_id where up.user_id = p.user_id) as permissoes
+      from cd_usuarios p where p.user_id = ${context.userId}
+    `
+    )[0];
+    if (!who || !pode(who.role, who.permissoes || "", "emissao_nf"))
+      throw new Error("Seu usuário não tem acesso a esta tela.");
+    const todos = pode(who.role, who.permissoes || "", "orcamentos_todos");
+    const emite = pode(who.role, who.permissoes || "", "orcamentos_nota");
+    const busca = `%${data.busca.toLowerCase()}%`;
+    const rows = await sql`
+      select o.id, o.numero, o.data, o.cliente_nome, o.cliente_doc, o.total, o.itens, o.os_numero,
+             coalesce(u.name, '') as vendedor,
+             (select json_agg(json_build_object('tipo', n.tipo, 'numero', n.numero, 'status', n.status)
+                              order by n.created_at)
+                from cd_notas_fiscais n where n.orcamento_id = o.id::text) as notas
+      from cd_orcamentos o
+      left join cd_usuarios u on u.user_id = o.created_by
+      where o.status = 'venda'
+        and (${todos} or o.created_by = ${context.userId})
+        and (${data.busca} = '' or lower(o.numero || ' ' || o.cliente_nome || ' ' || o.cliente_doc) like ${busca})
+        and (${data.de} = '' or o.data >= ${data.de || "1900-01-01"}::date)
+        and (${data.ate} = '' or o.data <= ${data.ate || "2999-12-31"}::date)
+      order by o.data desc, o.seq desc
+      limit 300
+    `;
+    const produtos = await sql`select descricao, tipo from cd_produtos`;
+    const tipoDe = new Map(produtos.map((p) => [String(p.descricao).trim().toLowerCase(), p.tipo]));
+    const lista = rows.map((row) => {
+      const itens = JSON.parse(String(row.itens ?? "[]")).filter((i) => String(i.desc ?? "").trim());
+      const ehProduto = (i) => tipoDe.get(String(i.desc).trim().toLowerCase()) === "produto";
+      const notas = (row.notas ?? []).map((n) => ({
+        tipo: n.tipo,
+        numero: String(n.numero ?? ""),
+        status: String(n.status ?? ""),
+      }));
+      const ativa = (tipo) => notas.some((n) => n.tipo === tipo && n.status !== "cancelada");
+      const temProduto = itens.some(ehProduto);
+      const temServico = itens.some((i) => !ehProduto(i));
+      const pendente = (temProduto && !ativa("nfe")) || (temServico && !ativa("nfse"));
+      return {
+        id: String(row.id),
+        numero: String(row.numero),
+        osNumero: String(row.os_numero ?? ""),
+        data: row.data instanceof Date ? row.data.toISOString().slice(0, 10) : String(row.data).slice(0, 10),
+        cliente: String(row.cliente_nome ?? ""),
+        doc: String(row.cliente_doc ?? ""),
+        vendedor: String(row.vendedor ?? ""),
+        total: num(row.total),
+        temProduto,
+        temServico,
+        qtdProdutos: itens.filter(ehProduto).length,
+        qtdServicos: itens.filter((i) => !ehProduto(i)).length,
+        notas,
+        pendente,
+      };
+    });
+    return {
+      podeEmitir: emite,
+      vendas: lista.filter((v) =>
+        data.situacao === "pendente" ? v.pendente : data.situacao === "emitida" ? !v.pendente : true,
+      ),
+    };
+  });
 export const listarNotas = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((input) => ({ id: String(input?.id ?? "").trim() }))
@@ -740,7 +814,7 @@ export const cancelarNota = createServerFn({ method: "POST" })
     if (nota.status === "cancelada") throw new Error("Esta nota já está cancelada.");
     if (!nota.chave) throw new Error("A nota não tem chave de acesso guardada; cancele pelo portal.");
     const emp = (await sql`select * from cd_empresa where id = 1`)[0];
-    const { base } = baseFiscal(emp);
+    const { base } = await baseFiscal(emp);
     const ambiente = nota.ambiente === "producao" ? "producao" : "homologacao";
     let resultado;
     if (nota.tipo === "nfe") {
@@ -846,7 +920,7 @@ export const inutilizarNfe = createServerFn({ method: "POST" })
     const sql = await getSql();
     await exigirAcessoNota(sql, context.userId, "");
     const emp = (await sql`select * from cd_empresa where id = 1`)[0];
-    const { ambiente, base } = baseFiscal(emp);
+    const { ambiente, base } = await baseFiscal(emp);
     const config = configNfe(emp, base, data.inicio);
     const usados = await sql`
       select numero from cd_notas_fiscais

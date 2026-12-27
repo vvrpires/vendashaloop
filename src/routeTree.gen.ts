@@ -12,11 +12,15 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteRouteImport } from './routes/_app/route'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as AppBancoDadosRouteImport } from './routes/_app/banco-dados'
 import { Route as AppCatalogoRouteImport } from './routes/_app/catalogo'
+import { Route as AppCertificadosRouteImport } from './routes/_app/certificados'
 import { Route as AppClientesRouteImport } from './routes/_app/clientes'
 import { Route as AppConfiguracaoRouteImport } from './routes/_app/configuracao'
 import { Route as AppContaRouteImport } from './routes/_app/conta'
 import { Route as AppCopiaUsuariosRouteImport } from './routes/_app/copia-usuarios'
+import { Route as AppEmailRouteImport } from './routes/_app/email'
+import { Route as AppEmissaoNfRouteImport } from './routes/_app/emissao-nf'
 import { Route as AppEmpresaRouteImport } from './routes/_app/empresa'
 import { Route as AppEntradaNfeRouteImport } from './routes/_app/entrada-nfe'
 import { Route as AppEquipeRouteImport } from './routes/_app/equipe'
@@ -29,6 +33,7 @@ import { Route as AppPainelRouteImport } from './routes/_app/painel'
 import { Route as AppPerfisRouteImport } from './routes/_app/perfis'
 import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
+import { Route as AppRelatoriosTiRouteImport } from './routes/_app/relatorios-ti'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiNotaTokenRouteImport } from './routes/api/nota/$token'
@@ -47,9 +52,19 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppBancoDadosRoute = AppBancoDadosRouteImport.update({
+  id: '/banco-dados',
+  path: '/banco-dados',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppCatalogoRoute = AppCatalogoRouteImport.update({
   id: '/catalogo',
   path: '/catalogo',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppCertificadosRoute = AppCertificadosRouteImport.update({
+  id: '/certificados',
+  path: '/certificados',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppClientesRoute = AppClientesRouteImport.update({
@@ -70,6 +85,16 @@ const AppContaRoute = AppContaRouteImport.update({
 const AppCopiaUsuariosRoute = AppCopiaUsuariosRouteImport.update({
   id: '/copia-usuarios',
   path: '/copia-usuarios',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppEmailRoute = AppEmailRouteImport.update({
+  id: '/email',
+  path: '/email',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppEmissaoNfRoute = AppEmissaoNfRouteImport.update({
+  id: '/emissao-nf',
+  path: '/emissao-nf',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppEmpresaRoute = AppEmpresaRouteImport.update({
@@ -132,6 +157,11 @@ const AppRelatoriosRoute = AppRelatoriosRouteImport.update({
   path: '/relatorios',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppRelatoriosTiRoute = AppRelatoriosTiRouteImport.update({
+  id: '/relatorios-ti',
+  path: '/relatorios-ti',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppTemaRoute = AppTemaRouteImport.update({
   id: '/tema',
   path: '/tema',
@@ -151,11 +181,15 @@ const ApiNotaTokenRoute = ApiNotaTokenRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/banco-dados': typeof AppBancoDadosRoute
   '/catalogo': typeof AppCatalogoRoute
+  '/certificados': typeof AppCertificadosRoute
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
+  '/email': typeof AppEmailRoute
+  '/emissao-nf': typeof AppEmissaoNfRoute
   '/empresa': typeof AppEmpresaRoute
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
@@ -168,6 +202,7 @@ export interface FileRoutesByFullPath {
   '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
+  '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
@@ -175,11 +210,15 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/banco-dados': typeof AppBancoDadosRoute
   '/catalogo': typeof AppCatalogoRoute
+  '/certificados': typeof AppCertificadosRoute
   '/clientes': typeof AppClientesRoute
   '/configuracao': typeof AppConfiguracaoRoute
   '/conta': typeof AppContaRoute
   '/copia-usuarios': typeof AppCopiaUsuariosRoute
+  '/email': typeof AppEmailRoute
+  '/emissao-nf': typeof AppEmissaoNfRoute
   '/empresa': typeof AppEmpresaRoute
   '/entrada-nfe': typeof AppEntradaNfeRoute
   '/equipe': typeof AppEquipeRoute
@@ -192,6 +231,7 @@ export interface FileRoutesByTo {
   '/perfis': typeof AppPerfisRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
+  '/relatorios-ti': typeof AppRelatoriosTiRoute
   '/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
@@ -201,11 +241,15 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_app': typeof AppRouteRouteWithChildren
   '/login': typeof LoginRoute
+  '/_app/banco-dados': typeof AppBancoDadosRoute
   '/_app/catalogo': typeof AppCatalogoRoute
+  '/_app/certificados': typeof AppCertificadosRoute
   '/_app/clientes': typeof AppClientesRoute
   '/_app/configuracao': typeof AppConfiguracaoRoute
   '/_app/conta': typeof AppContaRoute
   '/_app/copia-usuarios': typeof AppCopiaUsuariosRoute
+  '/_app/email': typeof AppEmailRoute
+  '/_app/emissao-nf': typeof AppEmissaoNfRoute
   '/_app/empresa': typeof AppEmpresaRoute
   '/_app/entrada-nfe': typeof AppEntradaNfeRoute
   '/_app/equipe': typeof AppEquipeRoute
@@ -218,6 +262,7 @@ export interface FileRoutesById {
   '/_app/perfis': typeof AppPerfisRoute
   '/_app/produtos': typeof AppProdutosRoute
   '/_app/relatorios': typeof AppRelatoriosRoute
+  '/_app/relatorios-ti': typeof AppRelatoriosTiRoute
   '/_app/tema': typeof AppTemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/nota/$token': typeof ApiNotaTokenRoute
@@ -227,11 +272,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/banco-dados'
     | '/catalogo'
+    | '/certificados'
     | '/clientes'
     | '/configuracao'
     | '/conta'
     | '/copia-usuarios'
+    | '/email'
+    | '/emissao-nf'
     | '/empresa'
     | '/entrada-nfe'
     | '/equipe'
@@ -244,6 +293,7 @@ export interface FileRouteTypes {
     | '/perfis'
     | '/produtos'
     | '/relatorios'
+    | '/relatorios-ti'
     | '/tema'
     | '/api/auth/$'
     | '/api/nota/$token'
@@ -251,11 +301,15 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/banco-dados'
     | '/catalogo'
+    | '/certificados'
     | '/clientes'
     | '/configuracao'
     | '/conta'
     | '/copia-usuarios'
+    | '/email'
+    | '/emissao-nf'
     | '/empresa'
     | '/entrada-nfe'
     | '/equipe'
@@ -268,6 +322,7 @@ export interface FileRouteTypes {
     | '/perfis'
     | '/produtos'
     | '/relatorios'
+    | '/relatorios-ti'
     | '/tema'
     | '/api/auth/$'
     | '/api/nota/$token'
@@ -276,11 +331,15 @@ export interface FileRouteTypes {
     | '/'
     | '/_app'
     | '/login'
+    | '/_app/banco-dados'
     | '/_app/catalogo'
+    | '/_app/certificados'
     | '/_app/clientes'
     | '/_app/configuracao'
     | '/_app/conta'
     | '/_app/copia-usuarios'
+    | '/_app/email'
+    | '/_app/emissao-nf'
     | '/_app/empresa'
     | '/_app/entrada-nfe'
     | '/_app/equipe'
@@ -293,6 +352,7 @@ export interface FileRouteTypes {
     | '/_app/perfis'
     | '/_app/produtos'
     | '/_app/relatorios'
+    | '/_app/relatorios-ti'
     | '/_app/tema'
     | '/api/auth/$'
     | '/api/nota/$token'
@@ -329,11 +389,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/banco-dados': {
+      id: '/_app/banco-dados'
+      path: '/banco-dados'
+      fullPath: '/banco-dados'
+      preLoaderRoute: typeof AppBancoDadosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/catalogo': {
       id: '/_app/catalogo'
       path: '/catalogo'
       fullPath: '/catalogo'
       preLoaderRoute: typeof AppCatalogoRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/certificados': {
+      id: '/_app/certificados'
+      path: '/certificados'
+      fullPath: '/certificados'
+      preLoaderRoute: typeof AppCertificadosRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/clientes': {
@@ -362,6 +436,20 @@ declare module '@tanstack/react-router' {
       path: '/copia-usuarios'
       fullPath: '/copia-usuarios'
       preLoaderRoute: typeof AppCopiaUsuariosRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/email': {
+      id: '/_app/email'
+      path: '/email'
+      fullPath: '/email'
+      preLoaderRoute: typeof AppEmailRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/emissao-nf': {
+      id: '/_app/emissao-nf'
+      path: '/emissao-nf'
+      fullPath: '/emissao-nf'
+      preLoaderRoute: typeof AppEmissaoNfRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/empresa': {
@@ -448,6 +536,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRelatoriosRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/relatorios-ti': {
+      id: '/_app/relatorios-ti'
+      path: '/relatorios-ti'
+      fullPath: '/relatorios-ti'
+      preLoaderRoute: typeof AppRelatoriosTiRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/tema': {
       id: '/_app/tema'
       path: '/tema'
@@ -473,11 +568,15 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteRouteChildren {
+  AppBancoDadosRoute: typeof AppBancoDadosRoute
   AppCatalogoRoute: typeof AppCatalogoRoute
+  AppCertificadosRoute: typeof AppCertificadosRoute
   AppClientesRoute: typeof AppClientesRoute
   AppConfiguracaoRoute: typeof AppConfiguracaoRoute
   AppContaRoute: typeof AppContaRoute
   AppCopiaUsuariosRoute: typeof AppCopiaUsuariosRoute
+  AppEmailRoute: typeof AppEmailRoute
+  AppEmissaoNfRoute: typeof AppEmissaoNfRoute
   AppEmpresaRoute: typeof AppEmpresaRoute
   AppEntradaNfeRoute: typeof AppEntradaNfeRoute
   AppEquipeRoute: typeof AppEquipeRoute
@@ -490,15 +589,20 @@ interface AppRouteRouteChildren {
   AppPerfisRoute: typeof AppPerfisRoute
   AppProdutosRoute: typeof AppProdutosRoute
   AppRelatoriosRoute: typeof AppRelatoriosRoute
+  AppRelatoriosTiRoute: typeof AppRelatoriosTiRoute
   AppTemaRoute: typeof AppTemaRoute
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppBancoDadosRoute: AppBancoDadosRoute,
   AppCatalogoRoute: AppCatalogoRoute,
+  AppCertificadosRoute: AppCertificadosRoute,
   AppClientesRoute: AppClientesRoute,
   AppConfiguracaoRoute: AppConfiguracaoRoute,
   AppContaRoute: AppContaRoute,
   AppCopiaUsuariosRoute: AppCopiaUsuariosRoute,
+  AppEmailRoute: AppEmailRoute,
+  AppEmissaoNfRoute: AppEmissaoNfRoute,
   AppEmpresaRoute: AppEmpresaRoute,
   AppEntradaNfeRoute: AppEntradaNfeRoute,
   AppEquipeRoute: AppEquipeRoute,
@@ -511,6 +615,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppPerfisRoute: AppPerfisRoute,
   AppProdutosRoute: AppProdutosRoute,
   AppRelatoriosRoute: AppRelatoriosRoute,
+  AppRelatoriosTiRoute: AppRelatoriosTiRoute,
   AppTemaRoute: AppTemaRoute,
 }
 

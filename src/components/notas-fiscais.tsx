@@ -74,11 +74,17 @@ export function NotasFiscais({
   emitindo,
   onEmitir,
   versao,
+  temProduto = true,
+  temServico = true,
+  podeEmitir = true,
 }: {
   orcamentoId: string;
   emitindo: string;
   onEmitir: (tipo: "nfe" | "nfse") => Promise<void> | void;
   versao: number;
+  temProduto?: boolean;
+  temServico?: boolean;
+  podeEmitir?: boolean;
 }) {
   const [notas, setNotas] = useState<Nota[]>([]);
   const [erro, setErro] = useState("");
@@ -264,15 +270,28 @@ export function NotasFiscais({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold">Notas fiscais</p>
         <div className="flex flex-wrap gap-2">
-          {!ativa("nfse") ? (
-            <Button type="button" disabled={emitindo !== ""} onClick={() => void onEmitir("nfse")}>
-              {emitindo === "nfse" ? "Emitindo NFS-e..." : "Emitir NFS-e"}
-            </Button>
+          {/* rev.65: trava por tipo de item — NF-e só produtos, NFS-e só serviços */}
+          {podeEmitir && !ativa("nfse") ? (
+            <span title={temServico ? "" : "Disponível apenas para vendas com serviços"}>
+              <Button
+                type="button"
+                disabled={emitindo !== "" || !temServico}
+                onClick={() => void onEmitir("nfse")}
+              >
+                {emitindo === "nfse" ? "Emitindo NFS-e..." : "Emitir NFS-e"}
+              </Button>
+            </span>
           ) : null}
-          {!ativa("nfe") ? (
-            <Button type="button" disabled={emitindo !== ""} onClick={() => void onEmitir("nfe")}>
-              {emitindo === "nfe" ? "Emitindo NF-e..." : "Emitir NF-e"}
-            </Button>
+          {podeEmitir && !ativa("nfe") ? (
+            <span title={temProduto ? "" : "Disponível apenas para vendas com produtos"}>
+              <Button
+                type="button"
+                disabled={emitindo !== "" || !temProduto}
+                onClick={() => void onEmitir("nfe")}
+              >
+                {emitindo === "nfe" ? "Emitindo NF-e..." : "Emitir NF-e"}
+              </Button>
+            </span>
           ) : null}
         </div>
       </div>
@@ -353,7 +372,7 @@ export function NotasFiscais({
                     <Button
                       variant="danger"
                       type="button"
-                      disabled={ocupado !== ""}
+                      disabled={ocupado !== "" || !podeEmitir}
                       onClick={() => {
                         setPainel(null);
                         setCancelando(nota);
@@ -437,7 +456,7 @@ export function NotasFiscais({
                   </div>
                   <p className="text-xs text-muted">
                     {canal === "email"
-                      ? "Vai pelo e-mail de envio (Configuração › E-mail), com o PDF e o XML da nota em anexo."
+                      ? "Vai pelo e-mail de envio (Gestão de TI › E-mail), com o PDF e o XML da nota em anexo."
                       : "Abre o WhatsApp com a mensagem pronta: número, valor, chave de acesso e o link do PDF."}
                   </p>
                   <div className="flex flex-wrap gap-2">

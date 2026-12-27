@@ -104,6 +104,24 @@ export function lerBackup(arquivo: Buffer) {
   const renomear = (obj) => Object.fromEntries(Object.entries(obj ?? {}).map(([t, v]) => [nomeAtual(t), v]));
   dados.tabelas = renomear(dados.tabelas);
   dados.cabecalho.contagem = renomear(dados.cabecalho.contagem);
+  // rev.65: backup antigo com o e-mail (SMTP) dentro de cd_empresa -> cd_config_email
+  const emp = dados.tabelas.cd_empresa?.[0];
+  if (!dados.tabelas.cd_config_email && emp && "smtp_host" in emp) {
+    dados.tabelas.cd_config_email = [
+      {
+        id: 1,
+        host: emp.smtp_host ?? "",
+        porta: emp.smtp_porta ?? 465,
+        seguranca: emp.smtp_seguranca ?? "ssl",
+        usuario: emp.smtp_usuario ?? "",
+        senha: emp.smtp_senha ?? "",
+        remetente_nome: emp.smtp_remetente_nome ?? "",
+        remetente_email: emp.smtp_remetente_email ?? "",
+        testado_em: emp.smtp_testado_em ?? null,
+      },
+    ];
+    dados.cabecalho.contagem.cd_config_email = 1;
+  }
   return dados as {
     cabecalho: {
       criadoEm: string;
@@ -192,6 +210,18 @@ export async function restaurarBackup(q: Consulta, dados: ReturnType<typeof lerB
       [s.seq],
     );
   }
+  // rev.65: backup anterior à 0032 — dá as permissões das telas novas a quem já tinha o equivalente
+  if (!(dados.cabecalho.migracoes ?? []).includes("0032_financeiro_ti.sql")) {
+    await q(
+      `update cd_perfis set permissoes = trim(both ',' from permissoes || ',emissao_nf')
+       where (',' || permissoes || ',') like '%,orcamentos_nota,%' and (',' || permissoes || ',') not like '%,emissao_nf,%'`,
+    );
+    await q(
+      `update cd_perfis set permissoes = trim(both ',' from permissoes || ',rel_ti')
+       where lower(nome) = 'administrador' and (',' || permissoes || ',') not like '%,rel_ti,%'`,
+    );
+  }
+  await q(`insert into cd_config_email (id) values (1) on conflict (id) do nothing`).catch(() => undefined);
   return { tabelas: Object.keys(dados.tabelas).length, registros };
 }
 

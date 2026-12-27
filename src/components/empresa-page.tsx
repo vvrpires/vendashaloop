@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { comCarregando } from "@/lib/carregando";
 import { Button, Card, Field, TextInput } from "@/components/ui";
-import { salvarCertificado, statusCertificado } from "@/lib/certificado.functions";
+import { CampoImagem } from "@/components/campo-imagem";
 import { ensureProfile, getEmpresa, saveEmpresa } from "@/lib/vendas.functions";
 import { buscarCep, caixaAlta, mascaraCep, mascaraCnpj, mascaraTelefone, soDigitos } from "@/lib/mascaras";
 import { avisoDocumento } from "@/lib/documento";
@@ -66,9 +66,10 @@ export function EmpresaPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-3xl font-medium tracking-tight">Minha empresa</h1>
+        <h1 className="font-display text-3xl font-medium tracking-tight">Cadastro da Empresa</h1>
         <p className="text-sm text-muted">
-          Opcional para começar. É necessário para cadastrar produtos, clientes e emitir nota.
+          Dados fiscais usados na emissão de NF-e/NFS-e, nos PDFs e nos e-mails. O certificado digital fica em
+          Gestão de TI › Certificados.
         </p>
       </div>
       {error ? <p className="text-sm text-danger">{error}</p> : null}
@@ -78,13 +79,24 @@ export function EmpresaPage() {
         <>
           <Card>
             <form className="grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
-              <Field label="Nome">
+              <Field label="Razão social">
                 <TextInput
                   value={form.nome}
                   onChange={(e) =>
                     setForm({
                       ...form,
                       nome: caixaAlta(e.target.value),
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Nome fantasia">
+                <TextInput
+                  value={form.fantasia ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      fantasia: caixaAlta(e.target.value),
                     })
                   }
                 />
@@ -303,107 +315,36 @@ export function EmpresaPage() {
                   }
                 />
               </Field>
+              <div className="sm:col-span-2">
+                <CampoImagem
+                  titulo="Logotipo (PDF das notas e orçamentos)"
+                  ajuda="PNG ou JPG de até 400 KB."
+                  valor={form.logo}
+                  onArquivo={(file) => {
+                    if (!file) return;
+                    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4e5) {
+                      setError("O logotipo precisa ser PNG ou JPG de até 400 KB.");
+                      return;
+                    }
+                    const leitor = new FileReader();
+                    leitor.onload = () =>
+                      setForm((atual) => ({ ...atual, logo: String(leitor.result ?? "") }));
+                    leitor.readAsDataURL(file);
+                  }}
+                  onLimpar={() => setForm({ ...form, logo: "" })}
+                />
+              </div>
               <Button type="submit" className="sm:col-span-2 sm:w-fit">
                 Salvar empresa
               </Button>
             </form>
           </Card>
-          {dono ? <CertificadoCard /> : null}
           <InutilizarCard />
         </>
       ) : null}
     </div>
   );
 }
-function CertificadoCard() {
-  const [instalado, setInstalado] = useState(false);
-  const [senha, setSenha] = useState("");
-  const [arquivo, setArquivo] = useState("");
-  const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    statusCertificado()
-      .then((status) => setInstalado(status.instalado))
-      .catch((err) =>
-        setErro(err instanceof Error ? err.message : "Não foi possível verificar o certificado."),
-      );
-  }, []);
-  async function onArquivo(file) {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".pfx") || file.size > 2e5) {
-      setErro("Envie um arquivo .pfx de até 200 KB.");
-      return;
-    }
-    const texto = await file.arrayBuffer();
-    const bytes = new Uint8Array(texto);
-    let binario = "";
-    bytes.forEach((byte) => {
-      binario += String.fromCharCode(byte);
-    });
-    setArquivo(btoa(binario));
-    setErro("");
-  }
-  async function onSubmit(event) {
-    event.preventDefault();
-    setBusy(true);
-    setErro("");
-    setAviso("");
-    try {
-      const salvo = await comCarregando("Salvando o certificado...", () =>
-        salvarCertificado({
-          data: {
-            arquivo,
-            senha,
-          },
-        }),
-      );
-      setInstalado(true);
-      setSenha("");
-      setArquivo("");
-      setAviso(salvo.titular ? `Certificado salvo. Titular: ${salvo.titular}` : "Certificado salvo.");
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : "Não foi possível salvar o certificado.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Card>
-      <form className="grid gap-3" onSubmit={onSubmit}>
-        <div>
-          <h2 className="text-lg font-semibold">Certificado digital</h2>
-          <p className="mt-1 text-sm text-muted">
-            Cada cliente usa o próprio certificado A1. Ele não aparece para os outros usuários.
-          </p>
-        </div>
-        <p className="text-sm">{instalado ? "Certificado instalado." : "Nenhum certificado enviado."}</p>
-        <Field label="Arquivo .pfx">
-          <input
-            type="file"
-            accept=".pfx,application/x-pkcs12"
-            className="block w-full text-sm text-muted"
-            onChange={(e) => void onArquivo(e.target.files?.[0])}
-          />
-        </Field>
-        <Field label="Senha do certificado">
-          <TextInput
-            type="password"
-            value={senha}
-            autoComplete="new-password"
-            onChange={(e) => setSenha(e.target.value)}
-          />
-        </Field>
-        {erro ? <p className="text-sm text-danger">{erro}</p> : null}
-        {aviso ? <p className="text-sm text-ok">{aviso}</p> : null}
-        <Button type="submit" disabled={busy || !arquivo || !senha} className="w-fit">
-          {busy ? "Salvando..." : "Salvar certificado"}
-        </Button>
-      </form>
-    </Card>
-  );
-}
-// rev.52: inutilização de números da NF-e que foram pulados e nunca serão usados
 function InutilizarCard() {
   const [dados, setDados] = useState(null);
   const [inicio, setInicio] = useState("");

@@ -3,13 +3,11 @@ import { comCarregando } from "@/lib/carregando";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { caixaAlta, mascaraDocumento, mascaraTelefone } from "@/lib/mascaras";
 import { avisoDocumento } from "@/lib/documento";
-import { NotasFiscais } from "@/components/notas-fiscais";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, Field, SelectInput, TextArea, TextInput } from "@/components/ui";
 import { addDays, brl, formatDate, todayIso } from "@/lib/money";
 import { flushSync } from "react-dom";
 import { imagemPadrao } from "@/lib/imagens-padrao";
-import { emitirNota } from "@/lib/nfe.functions";
 import { pode } from "@/lib/permissoes";
 import {
   meusLocais,
@@ -103,8 +101,6 @@ export function OrcamentosPage() {
   const [osNumero, setOsNumero] = useState("");
   const [nfeNumero, setNfeNumero] = useState("");
   const [nfseNumero, setNfseNumero] = useState("");
-  const [versaoNotas, setVersaoNotas] = useState(0);
-  const [emitindo, setEmitindo] = useState("");
   const [aviso, setAviso] = useState("");
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState("");
@@ -138,7 +134,7 @@ export function OrcamentosPage() {
       editar: pode(profile.role, profile.permissoes, "orcamentos_editar"),
       excluir: pode(profile.role, profile.permissoes, "orcamentos_excluir"),
       venda: pode(profile.role, profile.permissoes, "orcamentos_venda"),
-      nota: pode(profile.role, profile.permissoes, "orcamentos_nota"),
+      nota: pode(profile.role, profile.permissoes, "emissao_nf"),
     });
   }
   useEffect(() => {
@@ -236,45 +232,6 @@ export function OrcamentosPage() {
     });
     await reload();
     printDocument("os");
-  }
-  async function emitir(tipo) {
-    if (!draft || emitindo) return;
-    setError("");
-    setAviso("");
-    setEmitindo(tipo);
-    try {
-      let id = draft.id;
-      if (!id) {
-        const saved = await saveOrcamento({ data: draft });
-        id = saved.id;
-        setNumero(saved.numero);
-        setDraft({
-          ...draft,
-          id,
-        });
-      }
-      const nota = await comCarregando(tipo === "nfe" ? "Emitindo NF-e..." : "Emitindo NFS-e...", () =>
-        emitirNota({
-          data: {
-            id,
-            tipo,
-          },
-        }),
-      );
-      if (tipo === "nfe") setNfeNumero(nota.numero);
-      else setNfseNumero(nota.numero);
-      setAviso(`${tipo === "nfe" ? "NF-e" : "NFS-e"} autorizada. Número ${nota.numero}.`);
-      setVersaoNotas((v) => v + 1);
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "A emissão falhou. Veja os dados da empresa, do cliente e do produto.";
-      setError(message);
-      setAviso(message);
-    } finally {
-      setEmitindo("");
-    }
   }
   function whatsapp() {
     if (!draft || !empresa) return;
@@ -910,13 +867,24 @@ export function OrcamentosPage() {
                 Voltar
               </Button>
             </div>
-            {acesso.nota && draft.status === "venda" ? (
-              <NotasFiscais
-                orcamentoId={draft.id}
-                emitindo={emitindo}
-                versao={versaoNotas}
-                onEmitir={(tipo) => emitir(tipo)}
-              />
+            {draft.status === "venda" && (nfeNumero || nfseNumero || acesso.nota) ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded border border-line p-3">
+                <p className="text-sm">
+                  <span className="font-semibold">Notas fiscais: </span>
+                  {nfeNumero ? `NF-e ${nfeNumero}` : ""}
+                  {nfeNumero && nfseNumero ? " · " : ""}
+                  {nfseNumero ? `NFS-e ${nfseNumero}` : ""}
+                  {!nfeNumero && !nfseNumero ? "nenhuma emitida" : ""}
+                </p>
+                {acesso.nota ? (
+                  <a
+                    className="rounded border border-accent bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg hover:opacity-90"
+                    href={`/emissao-nf?venda=${encodeURIComponent(draft.id)}`}
+                  >
+                    Emitir no Financeiro
+                  </a>
+                ) : null}
+              </div>
             ) : null}
             {aviso ? <p className="mt-3 text-sm text-[#00a8ff]">{aviso}</p> : null}
           </Card>

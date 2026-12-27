@@ -4,9 +4,6 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CampoImagem } from "@/components/campo-imagem";
 import { ConfigGate } from "@/components/config-gate";
-import { EmpresaPage } from "@/components/empresa-page";
-import { EmailConfig } from "@/components/email-config";
-import { BancoDados } from "@/components/banco-dados";
 import { Button, Card, Field, TextInput } from "@/components/ui";
 import { imagemPadrao } from "@/lib/imagens-padrao";
 import { MODELOS_TEMA } from "@/lib/modelos-tema";
@@ -501,30 +498,14 @@ function Cor({ label, value, onChange }) {
     </Field>
   );
 }
-// rev.63: a aba Grupos virou Gestão de TI › Perfis de Acesso (com o tempo de sessão do sistema)
-const abas = ["Temas", "Minha empresa", "E-mail", "Banco de Dados"];
+// rev.65: Configuração ficou só com Temas. Empresa, E-mail, Banco de Dados e Certificados
+// estão em Gestão de TI (tl_empresa, tl_email, tl_banco_dados, tl_certificados).
 export function ConfigPage() {
-  const [aba, setAba] = useState("Temas");
   const marca = useMarca();
   return (
     <ConfigGate>
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {abas.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`rounded px-3 py-1.5 text-sm font-semibold ${aba === item ? "bg-accent text-accent-fg" : "text-muted"}`}
-              onClick={() => setAba(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
-        {aba === "Temas" ? <TemaPainel marca={marca} embutido onClose={() => undefined} /> : null}
-        {aba === "Minha empresa" ? <EmpresaPage /> : null}
-        {aba === "E-mail" ? <EmailConfig /> : null}
-        {aba === "Banco de Dados" ? <BancoDados /> : null}
+        <TemaPainel marca={marca} embutido onClose={() => undefined} />
       </div>
     </ConfigGate>
   );

@@ -27,6 +27,31 @@ function Icone({ nome }) {
           <path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5" {...comum} />
         </>
       ) : null}
+      {nome === "nota" ? (
+        <>
+          <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" {...comum} />
+          <path d="M9 8h6M9 12h6M9 16h3" {...comum} />
+        </>
+      ) : null}
+      {nome === "banco" ? (
+        <>
+          <ellipse cx="12" cy="6" rx="7" ry="3" {...comum} />
+          <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" {...comum} />
+        </>
+      ) : null}
+      {nome === "certificado" ? (
+        <>
+          <rect x="4" y="4" width="16" height="12" rx="2" {...comum} />
+          <circle cx="12" cy="10" r="2.5" {...comum} />
+          <path d="M10 15.5V21l2-1.2 2 1.2v-5.5" {...comum} />
+        </>
+      ) : null}
+      {nome === "email" ? (
+        <>
+          <rect x="3" y="5" width="18" height="14" rx="2" {...comum} />
+          <path d="M3 7l9 6 9-6" {...comum} />
+        </>
+      ) : null}
       {nome === "locais" ? (
         <>
           <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" {...comum} />

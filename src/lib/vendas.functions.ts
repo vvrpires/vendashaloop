@@ -305,6 +305,7 @@ function faviconOf(value) {
   return raw;
 }
 const emptyEmpresa = () => ({
+  fantasia: "",
   nome: "Minha empresa",
   cnpj: "",
   telefone: "",
@@ -351,6 +352,7 @@ function mapEmpresa(row) {
   if (!row) return emptyEmpresa();
   return {
     nome: String(row.nome ?? ""),
+    fantasia: String(row.nome_fantasia ?? ""),
     cnpj: String(row.cnpj ?? ""),
     telefone: String(row.telefone ?? ""),
     email: String(row.email ?? ""),
@@ -475,6 +477,7 @@ export const saveEmpresa = createServerFn({ method: "POST" })
     return {
       ...emptyEmpresa(),
       nome,
+      fantasia: alta(row.fantasia, 120),
       cnpj: (() => {
         const cnpj = clip(row.cnpj, 24);
         // rev.52: confere os dígitos do CNPJ da empresa
@@ -526,12 +529,12 @@ export const saveEmpresa = createServerFn({ method: "POST" })
     await exigirSuper(context.userId);
     await (await getSql())`
       insert into cd_empresa (
-        id, nome, cnpj, telefone, email, local, ie, im, crt, cep, logradouro, numero_end,
+        id, nome, nome_fantasia, cnpj, telefone, email, local, ie, im, crt, cep, logradouro, numero_end,
         bairro, municipio, uf, codigo_municipio, ambiente, serie_nfe, codigo_servico, aliquota_iss,
         logo, logo_clara, cor, fundo_modo_login, fundo_modo_sistema, fundo_login, fundo_sistema,
         cor_fundo_login, cor_fundo_sistema, texto_login, subtitulo_login, cor_texto, cor_card, cor_menu, logo_posicao, nome_rodape, login_lado, favicon, logo_menu, logo_login, logo_sistema, titulo_aba
       ) values (
-        1, ${data.nome}, ${data.cnpj}, ${data.telefone}, ${data.email}, ${data.local},
+        1, ${data.nome}, ${data.fantasia}, ${data.cnpj}, ${data.telefone}, ${data.email}, ${data.local},
         ${data.ie}, ${data.im}, ${data.crt}, ${data.cep}, ${data.logradouro}, ${data.numeroEnd},
         ${data.bairro}, ${data.municipio}, ${data.uf}, ${data.codigoMunicipio}, ${data.ambiente},
         ${data.serieNfe}, ${data.codigoServico}, ${data.aliquotaIss},
@@ -542,6 +545,7 @@ export const saveEmpresa = createServerFn({ method: "POST" })
       )
       on conflict (id) do update set
         nome = excluded.nome,
+        nome_fantasia = excluded.nome_fantasia,
         cnpj = excluded.cnpj,
         telefone = excluded.telefone,
         email = excluded.email,
@@ -600,7 +604,7 @@ export const listClientes = createServerFn({ method: "GET" })
 async function exigirEmpresa(sql) {
   const rows = await sql`select nome from cd_empresa where id = 1`;
   if (!String(rows[0]?.nome ?? "").trim())
-    throw new Error("Cadastre a empresa em Minha empresa antes de continuar.");
+    throw new Error("Cadastre a empresa em Gestão de TI › Cadastro da Empresa antes de continuar.");
 }
 export const saveCliente = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -1144,6 +1148,60 @@ export const listEquipe = createServerFn({ method: "GET" })
       sessaoMinutos: row.sessao_minutos ?? null,
       ...montarPerfil(row, String(row.user_id), row.name, row.username || "", papel(row.role, "")),
     }));
+  });
+// rev.65: Gestão de TI › Relatórios de TI (tl_rel_ti) — usuários, grupos, perfis, permissões e estoques
+export const relatorioTi = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await exigirChave(context.userId, "rel_ti");
+    const sql = await getSql();
+    const usuarios = await sql`
+      select p.user_id, p.name, p.role, p.ativo, coalesce(p.username, split_part(u.email, '@', 1)) as username,
+             p.grupo_usuario_id, coalesce(gu.nome, '') as grupo, p.created_at,
+             (select coalesce(json_agg(up.perfil_id order by up.perfil_id), '[]'::json)
+                from cd_usuario_perfis up where up.user_id = p.user_id) as perfis,
+             (select coalesce(json_agg(json_build_object('id', ue.estoque_id, 'visualizar', ue.visualizar,
+                       'movimentar', ue.movimentar, 'padrao', ue.padrao) order by ue.estoque_id), '[]'::json)
+                from cd_usuario_estoques ue where ue.user_id = p.user_id) as estoques
+      from cd_usuarios p
+      join "user" u on u.id = p.user_id
+      left join cd_grupos_usuarios gu on gu.id = p.grupo_usuario_id
+      order by p.name
+    `;
+    const grupos = await sql`select id, nome from cd_grupos_usuarios order by nome`;
+    const perfis = await sql`select id, nome, descricao, permissoes, padrao from cd_perfis order by nome`;
+    const estoques = await sql`select id, nome, ativo from cd_estoques order by nome`;
+    return {
+      geradoEm: new Date().toISOString(),
+      usuarios: usuarios.map((r) => ({
+        id: String(r.user_id),
+        nome: String(r.name ?? ""),
+        usuario: String(r.username ?? ""),
+        papel: String(r.role ?? ""),
+        ativo: r.ativo !== false,
+        grupoId: r.grupo_usuario_id ? Number(r.grupo_usuario_id) : null,
+        grupo: String(r.grupo ?? ""),
+        perfis: (r.perfis ?? []).map(Number),
+        estoques: (r.estoques ?? []).map((e) => ({
+          id: Number(e.id),
+          visualizar: Boolean(e.visualizar),
+          movimentar: Boolean(e.movimentar),
+          padrao: Boolean(e.padrao),
+        })),
+      })),
+      grupos: grupos.map((g) => ({ id: Number(g.id), nome: String(g.nome) })),
+      perfis: perfis.map((p) => ({
+        id: Number(p.id),
+        nome: String(p.nome),
+        descricao: String(p.descricao ?? ""),
+        padrao: Boolean(p.padrao),
+        permissoes: String(p.permissoes ?? "")
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+      })),
+      estoques: estoques.map((e) => ({ id: Number(e.id), nome: String(e.nome), ativo: e.ativo !== false })),
+    };
   });
 async function exigirAlgumaChave(userId, chaves) {
   const who = await member(userId);
@@ -2347,7 +2405,7 @@ export const lerXmlEntrada = createServerFn({ method: "POST" })
       avisos.push(`Situação da nota na SEFAZ: ${nota.situacao} - ${nota.motivoSituacao}.`);
     const empresa = so((await sql`select cnpj from cd_empresa where id = 1`)[0]?.cnpj);
     if (empresa && nota.destinatarioDoc && empresa !== nota.destinatarioDoc)
-      avisos.push("Esta nota não foi emitida para o CNPJ da sua empresa (Minha empresa).");
+      avisos.push("Esta nota não foi emitida para o CNPJ da sua empresa (Cadastro da Empresa).");
     // sugere o vínculo: 1º pelo código do fornecedor já usado antes, 2º pela mesma descrição
     const mapa = await sql`
       select pf.codigo, pf.produto_id::text as produto_id, pf.fator from cd_produtos_fornecedor pf
@@ -2689,11 +2747,13 @@ export const saveEmailConfig = createServerFn({ method: "POST" })
       data.usuario !== atual.usuario;
     const sql = await getSql();
     await sql`
-      update cd_empresa set smtp_host = ${data.host}, smtp_porta = ${data.porta}, smtp_seguranca = ${data.seguranca},
-        smtp_usuario = ${data.usuario}, smtp_senha = ${senha}, smtp_remetente_nome = ${data.remetenteNome},
-        smtp_remetente_email = ${data.remetenteEmail},
-        smtp_testado_em = case when ${mudou} then null else smtp_testado_em end
-      where id = 1
+      insert into cd_config_email (id, host, porta, seguranca, usuario, senha, remetente_nome, remetente_email)
+      values (1, ${data.host}, ${data.porta}, ${data.seguranca}, ${data.usuario}, ${senha}, ${data.remetenteNome},
+              ${data.remetenteEmail})
+      on conflict (id) do update set host = excluded.host, porta = excluded.porta, seguranca = excluded.seguranca,
+        usuario = excluded.usuario, senha = excluded.senha, remetente_nome = excluded.remetente_nome,
+        remetente_email = excluded.remetente_email,
+        testado_em = case when ${mudou} then null else cd_config_email.testado_em end
     `;
     return { ok: true };
   });
@@ -2731,7 +2791,7 @@ export const testarEmail = createServerFn({ method: "POST" })
       (!data.form.senha || data.form.senha === decifrarSenha(atual.senhaCifrada));
     if (igual) {
       const sql = await getSql();
-      await sql`update cd_empresa set smtp_testado_em = now() where id = 1`;
+      await sql`update cd_config_email set testado_em = now() where id = 1`;
     }
     return { ok: true, salvo: igual };
   });

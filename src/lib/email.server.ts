@@ -1,4 +1,4 @@
-// rev.57: envio de e-mail pelo SMTP configurado em Configuração › E-mail.
+// rev.57: envio de e-mail pelo SMTP configurado (rev.65: Gestão de TI › E-mail, tabela cd_config_email).
 // Só roda no servidor. A senha fica criptografada no banco (AES-256-GCM) com uma chave
 // derivada do BETTER_AUTH_SECRET do .env; se esse segredo mudar, é preciso digitar a senha de novo.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
@@ -37,9 +37,11 @@ export async function lerSmtp() {
   const sql = await getSql();
   const row = (
     await sql`
-      select smtp_host, smtp_porta, smtp_seguranca, smtp_usuario, smtp_senha, smtp_remetente_nome,
-             smtp_remetente_email, smtp_testado_em, nome
-      from cd_empresa where id = 1
+      select c.host as smtp_host, c.porta as smtp_porta, c.seguranca as smtp_seguranca, c.usuario as smtp_usuario,
+             c.senha as smtp_senha, c.remetente_nome as smtp_remetente_nome,
+             c.remetente_email as smtp_remetente_email, c.testado_em as smtp_testado_em,
+             (select nome from cd_empresa where id = 1) as nome
+      from cd_config_email c where c.id = 1
     `
   )[0];
   return {
@@ -87,7 +89,7 @@ export async function enviarEmail({
   const c = cfg ?? (await lerSmtp());
   const senha = c.senha ?? decifrarSenha(c.senhaCifrada);
   if (!c.host || !c.usuario || !senha)
-    throw new Error("Configure o e-mail de envio em Configuração › E-mail.");
+    throw new Error("Configure o e-mail de envio em Gestão de TI › E-mail.");
   const transporte = nodemailer.createTransport({
     host: c.host,
     port: c.porta,

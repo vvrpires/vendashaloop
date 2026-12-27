@@ -44,11 +44,17 @@ export const MATRIZ: LinhaPermissao[] = [
     extras: [
       { id: "orcamentos_todos", nome: "Ver orçamentos de todos (sem esta: só os próprios)" },
       { id: "orcamentos_venda", nome: "Confirmar e cancelar venda" },
-      { id: "orcamentos_nota", nome: "Emitir e cancelar nota fiscal" },
     ],
   },
   { tela: "tl_catalogo", nome: "Catálogo (consulta)", modulo: "Vendas", acoes: { ver: "produtos" } },
   { tela: "tl_rel_vendas", nome: "Relatórios de Vendas", modulo: "Vendas", acoes: { ver: "relatorios" } },
+  {
+    tela: "tl_emissao_nf",
+    nome: "Emissão de NF-e / NFS-e",
+    modulo: "Financeiro",
+    acoes: { ver: "emissao_nf" },
+    extras: [{ id: "orcamentos_nota", nome: "Emitir, compartilhar, imprimir e cancelar notas" }],
+  },
   {
     tela: "tl_locais_estoque",
     nome: "Locais de Estoque",
@@ -111,6 +117,12 @@ export const MATRIZ: LinhaPermissao[] = [
     nome: "Estoque por Usuário",
     modulo: "Gestão de TI",
     acoes: { ver: "estoque_usuario", editar: "estoque_usuario_editar" },
+  },
+  {
+    tela: "tl_rel_ti",
+    nome: "Relatórios de TI",
+    modulo: "Gestão de TI",
+    acoes: { ver: "rel_ti" },
   },
   {
     tela: "tl_perfis",

@@ -25,6 +25,7 @@ const NOMES = {
   cd_orcamentos: "Orçamentos",
   cd_notas_fiscais: "Notas fiscais",
   cd_estoque_movimentos: "Movimentos de estoque",
+  cd_certificados: "Certificados digitais",
   user: "Usuários",
 };
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");
