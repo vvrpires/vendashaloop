@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { access, readFile, rename, writeFile } from "node:fs/promises";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { getSql } from "@/lib/db";
+import { emTransacao, getSql } from "@/lib/db";
 import { pendingMigrations } from "../../scripts/migration-plan.mjs";
 
 const migrations = import.meta.glob("/migrations/*.sql", {
@@ -134,21 +134,205 @@ export const conectarBanco = createServerFn({ method: "POST" })
     }, 1200);
     return { ok: true };
   });
+// rev.59: Configuração › Banco de Dados -------------------------------------------------------
+
+async function abrirCliente(url) {
+  const { default: pg } = await import("pg");
+  const client = new pg.Client({
+    connectionString: url,
+    connectionTimeoutMillis: 12e3,
+    ssl: url.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+  });
+  try {
+    await client.connect();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/password authentication failed/i.test(msg)) throw new Error("O banco recusou o usuário ou a senha.");
+    if (/ENOTFOUND|getaddrinfo/i.test(msg))
+      throw new Error("Não encontrei esse servidor de banco. Confira o endereço.");
+    if (/timeout|ETIMEDOUT|ECONNREFUSED/i.test(msg))
+      throw new Error(
+        "O servidor do banco não respondeu. Confira o endereço e a porta (Supabase: Session pooler, 5432).",
+      );
+    throw new Error(`Não consegui conectar ao banco: ${msg.slice(0, 160)}`);
+  }
+  const q = async (texto, params = []) => (await client.query(texto, params)).rows;
+  return { q, fim: () => client.end().catch(() => undefined) };
+}
+async function registrar(sqlOuQ, tipo, dados) {
+  const q = typeof sqlOuQ === "function" && !("query" in sqlOuQ) ? sqlOuQ : (t, p) => sqlOuQ.query(t, p);
+  await q(
+    `insert into backups_registro (tipo, arquivo, tamanho, registros, detalhe, usuario_id) values ($1, $2, $3, $4, $5, $6)`,
+    [
+      tipo,
+      dados.arquivo ?? "",
+      dados.tamanho ?? 0,
+      dados.registros ?? 0,
+      dados.detalhe ?? "",
+      String(dados.usuario ?? ""),
+    ],
+  ).catch(() => undefined);
+}
+const totalDe = (contagem) => Object.values(contagem ?? {}).reduce((s, n) => s + Number(n || 0), 0);
+function resumoCabecalho(c) {
+  return {
+    criadoEm: c.criadoEm,
+    origem: c.origem,
+    tabelas: Object.keys(c.contagem ?? {}).length,
+    registros: totalDe(c.contagem),
+    principais: ["clientes", "produtos", "orcamentos", "notas_fiscais", "estoque_movimentos", "user"]
+      .filter((t) => t in (c.contagem ?? {}))
+      .map((t) => ({ tabela: t, total: Number(c.contagem[t]) })),
+    ultimaMigracao: (c.migracoes ?? []).slice(-1)[0] ?? "",
+  };
+}
+
 export const getBanco = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     await exigirAdmin(context.userId);
-    const destino = destinoDe(process.env.DATABASE_URL?.trim() ?? "");
+    const url = process.env.DATABASE_URL?.trim() ?? "";
+    const { modoDoBanco } = await import("@/lib/backup.server");
+    const sql = await getSql();
+    const info = (
+      await sql`
+        select split_part(version(), ' ', 2) as versao, pg_size_pretty(pg_database_size(current_database())) as tamanho,
+               (select count(*)::int from clientes) as clientes, (select count(*)::int from produtos) as produtos,
+               (select count(*)::int from orcamentos) as orcamentos, (select count(*)::int from notas_fiscais) as notas
+      `
+    )[0];
+    const ultimo = async (tipo) => {
+      const r = (
+        await sql`select created_at, arquivo, registros from backups_registro where tipo = ${tipo}
+                  order by id desc limit 1`.catch(() => [])
+      )[0];
+      return r
+        ? { quando: new Date(r.created_at).toISOString(), arquivo: r.arquivo, registros: r.registros }
+        : null;
+    };
     return {
-      destino,
-      configurado: Boolean(destino),
+      destino: destinoDe(url),
+      configurado: Boolean(url),
+      modo: modoDoBanco(url),
+      versao: String(info?.versao ?? ""),
+      tamanho: String(info?.tamanho ?? ""),
+      totais: {
+        clientes: info?.clientes ?? 0,
+        produtos: info?.produtos ?? 0,
+        orcamentos: info?.orcamentos ?? 0,
+        notas: info?.notas ?? 0,
+      },
+      ultimoBackup: await ultimo("backup"),
+      ultimaRestauracao: await ultimo("restauracao"),
+      pastaBackups: `${process.cwd()}/backups`,
     };
   });
+
+export const gerarBackupBanco = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await exigirAdmin(context.userId);
+    const { gerarBackup, guardarNoServidor, modoDoBanco, nomeBackup } = await import("@/lib/backup.server");
+    const sql = await getSql();
+    const { cabecalho, arquivo } = await gerarBackup(
+      (t, p) => sql.query(t, p),
+      modoDoBanco(process.env.DATABASE_URL ?? "") || "local",
+    );
+    const nome = nomeBackup("backup");
+    await guardarNoServidor(nome, arquivo).catch(() => undefined);
+    await registrar(sql, "backup", {
+      arquivo: nome,
+      tamanho: arquivo.length,
+      registros: totalDe(cabecalho.contagem),
+      usuario: context.userId,
+    });
+    return { nome, base64: arquivo.toString("base64"), resumo: resumoCabecalho(cabecalho) };
+  });
+
+const lerBase64 = (input) => {
+  const b64 = String(input?.base64 ?? "");
+  if (!b64) throw new Error("Escolha o arquivo de backup.");
+  if (b64.length > 280e6) throw new Error("Arquivo de backup grande demais (máximo 200 MB).");
+  return Buffer.from(b64, "base64");
+};
+
+export const analisarBackup = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ arquivo: lerBase64(input) }))
+  .handler(async ({ context, data }) => {
+    await exigirAdmin(context.userId);
+    const { lerBackup } = await import("@/lib/backup.server");
+    return resumoCabecalho(lerBackup(data.arquivo).cabecalho);
+  });
+
+export const restaurarBackupBanco = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    if (
+      String(input?.confirmacao ?? "")
+        .trim()
+        .toUpperCase() !== "RESTAURAR"
+    )
+      throw new Error("Digite RESTAURAR para confirmar.");
+    return { arquivo: lerBase64(input), nomeArquivo: String(input?.nomeArquivo ?? "").slice(0, 120) };
+  })
+  .handler(async ({ context, data }) => {
+    await exigirAdmin(context.userId);
+    const b = await import("@/lib/backup.server");
+    const dados = b.lerBackup(data.arquivo);
+    const sql = await getSql();
+    // antes de apagar qualquer coisa, guarda o banco atual no servidor
+    const atual = await b.gerarBackup(
+      (t, p) => sql.query(t, p),
+      b.modoDoBanco(process.env.DATABASE_URL ?? "") || "local",
+    );
+    const copia = b.nomeBackup("antes-de-restaurar");
+    const caminho = await b.guardarNoServidor(copia, atual.arquivo);
+    const r = await emTransacao(async (tx) => {
+      const feito = await b.restaurarBackup((t, p) => tx.query(t, p), dados);
+      await registrar(tx, "restauracao", {
+        arquivo: data.nomeArquivo,
+        tamanho: data.arquivo.length,
+        registros: feito.registros,
+        detalhe: `backup de ${dados.cabecalho.criadoEm} (${dados.cabecalho.origem}); cópia anterior: ${copia}`,
+        usuario: context.userId,
+      });
+      return feito;
+    });
+    return { ...r, copiaAnterior: caminho };
+  });
+
+export const testarBanco = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ url: enderecoValido(String(input?.url ?? "")) }))
+  .handler(async ({ context, data }) => {
+    await exigirAdmin(context.userId);
+    const { modoDoBanco } = await import("@/lib/backup.server");
+    const c = await abrirCliente(data.url);
+    try {
+      const versao = String((await c.q("select split_part(version(), ' ', 2) as v"))[0]?.v ?? "");
+      return { ok: true, versao, modo: modoDoBanco(data.url), registros: await registrosDoSistema(c.q) };
+    } finally {
+      await c.fim();
+    }
+  });
+// quantos registros de cadastro/venda o banco já tem (0 = banco novo ou vazio)
+async function registrosDoSistema(q) {
+  let total = 0;
+  for (const t of ["clientes", "produtos", "orcamentos", "notas_fiscais"]) {
+    const r = await q(`select count(*)::int as n from ${t}`).catch(() => [{ n: 0 }]);
+    total += Number(r[0]?.n ?? 0);
+  }
+  return total;
+}
+
 export const saveBanco = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => {
     return {
       url: enderecoValido(typeof input === "object" && input && "url" in input ? String(input.url) : ""),
+      copiarDados: Boolean(input?.copiarDados),
+      substituir: Boolean(input?.substituir),
     };
   })
   .handler(async ({ context, data }) => {
@@ -160,6 +344,42 @@ export const saveBanco = createServerFn({ method: "POST" })
     });
     const atual = process.env.DATABASE_URL?.trim() ?? "";
     await aplicarMigrations(data.url);
+    // rev.59: leva os dados do banco atual para o novo (ex.: Local -> Supabase)
+    if (data.copiarDados && atual !== data.url) {
+      const b = await import("@/lib/backup.server");
+      const c = await abrirCliente(data.url);
+      try {
+        const existentes = await registrosDoSistema(c.q);
+        if (existentes > 0 && !data.substituir)
+          throw new Error(
+            `O banco novo já tem ${existentes} registros (clientes, produtos, orçamentos ou notas). Marque "Substituir os dados do banco novo" para continuar.`,
+          );
+        const sql = await getSql();
+        const { cabecalho, arquivo } = await b.gerarBackup(
+          (t, p) => sql.query(t, p),
+          b.modoDoBanco(atual) || "local",
+        );
+        const nome = b.nomeBackup("antes-de-trocar-banco");
+        await b.guardarNoServidor(nome, arquivo);
+        await c.q("begin");
+        try {
+          const feito = await b.restaurarBackup(c.q, b.lerBackup(arquivo));
+          await registrar(c.q, "troca_banco", {
+            arquivo: nome,
+            tamanho: arquivo.length,
+            registros: feito.registros,
+            detalhe: `dados copiados de ${destinoDe(atual)} (${b.modoDoBanco(atual)}) em ${cabecalho.criadoEm}`,
+            usuario: context.userId,
+          });
+          await c.q("commit");
+        } catch (err) {
+          await c.q("rollback").catch(() => undefined);
+          throw err;
+        }
+      } finally {
+        await c.fim();
+      }
+    }
     if (atual === data.url)
       return {
         destino: destinoDe(data.url),

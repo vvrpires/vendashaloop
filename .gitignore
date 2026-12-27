@@ -19,3 +19,4 @@ certificado.senha
 # sistema
 .DS_Store
 *.log
+backups/

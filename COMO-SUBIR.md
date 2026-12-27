@@ -1,15 +1,15 @@
-# Haloop Vendas: instalação do zero e atualização (rev.53)
+# Haloop Vendas: instalação do zero e atualização (rev.59)
 
 Passo a passo para colocar o sistema num servidor novo, por exemplo para um cliente novo.
-Cada cliente tem o próprio servidor (ou pasta) e o próprio banco no Supabase.
+Cada cliente tem o próprio servidor (ou pasta) e o próprio banco: na nuvem (Supabase) ou local (PostgreSQL no próprio servidor).
 
 > Servidor que **já roda** o Haloop Vendas: use o **`atualizar.sh`** (veja "Atualizar" abaixo),
 > não o `instalar.sh`.
 
 O que você vai precisar:
 - um servidor Ubuntu 22.04 ou 24.04 (ex.: Oracle Cloud), com acesso SSH (PuTTY/WinSCP);
-- uma conta no Supabase;
-- um domínio ou subdomínio (ex.: `vendas.cliente.com.br`) apontando para o IP do servidor;
+- modo **Nuvem**: uma conta no Supabase e um domínio ou subdomínio (ex.: `vendas.cliente.com.br`) apontando para o IP do servidor;
+- modo **Local**: nada além do servidor (o script instala o PostgreSQL);
 - este pacote: `haloop-vendas-completo-rev38.zip`.
 
 ---
@@ -20,18 +20,20 @@ O script `instalar.sh` faz quase tudo sozinho: memória swap, firewall, Node.js 
 `/opt/haloop-vendas`, `.env`, compilação (se necessário), tabelas do banco, serviço e acesso (Caddy).
 Funciona em **Ubuntu 22.04/24.04** e **Debian 12/13**, com o zip completo ou com o download do GitHub.
 
-### Domínio ou IP?
-O script pergunta como o sistema será acessado:
+### Nuvem ou Local?
+A primeira pergunta do script é onde fica o banco de dados. A forma de acesso vem junto:
 
-| Opção | Endereço | Quando usar |
-|---|---|---|
-| **1. Domínio (HTTPS)** | `https://vendas.cliente.com.br` | Acesso pela internet. Precisa de um domínio apontando para o servidor e das portas 80 e 443 livres |
-| **2. Só pelo IP (sem HTTPS)** | `http://192.168.0.10` | Rede interna ou VPN. Não precisa de domínio. Se a porta 80 já estiver em uso (Apache/Nginx), o sistema fica em `http://IP:3000` |
+| Opção | Banco | Endereço do sistema | Quando usar |
+|---|---|---|---|
+| **1. Nuvem** | Supabase | `https://vendas.cliente.com.br` (domínio, com HTTPS) | Acesso pela internet. Precisa do projeto no Supabase, de um domínio apontando para o servidor e das portas 80 e 443 livres |
+| **2. Local** | PostgreSQL instalado no próprio servidor | `http://192.168.0.10` (IP interno, sem HTTPS) | Rede interna ou VPN. O script instala o PostgreSQL, cria o banco `haloop_vendas` e uma senha aleatória (fica só no `.env`). Se a porta 80 já estiver em uso, o sistema fica em `http://IP:3000` |
 
-No modo IP não há cadeado: o tráfego não é criptografado. Use só dentro da rede da empresa ou pela VPN.
+No modo Local não há cadeado: o tráfego não é criptografado. Use só dentro da rede da empresa ou pela VPN.
+No modo Local, faça **backup** com frequência em Configuração › Banco de Dados (o arquivo também serve para
+levar os dados para o Supabase depois).
 
 ### Passos
-**Antes, pelo navegador:** faça a Parte 1 (Supabase). No modo domínio, faça também os passos 6 e 7
+**Antes, pelo navegador (só no modo Nuvem):** faça a Parte 1 (Supabase) e os passos 6 e 7
 (portas na Oracle Cloud e registro A do domínio).
 
 **No servidor:**
@@ -43,11 +45,27 @@ No modo IP não há cadeado: o tráfego não é criptografado. Use só dentro da
    bash instalar.sh
    ```
 3. Responda:
-   - **Acesso**: `1` (domínio) ou `2` (só IP);
-   - **DATABASE_URL**: o endereço do banco do passo 5 (cole com o botão direito do mouse);
-   - **Domínio** (opção 1) ou **IP** (opção 2, o script sugere o IP do servidor).
+   - **Banco**: `1` (Nuvem/Supabase) ou `2` (Local);
+   - Nuvem: o **DATABASE_URL** do passo 5 (cole com o botão direito do mouse) e o **domínio**;
+   - Local: só o **IP** (o script sugere o IP do servidor; Enter aceita).
 4. Aguarde a mensagem **"Haloop Vendas pronto!"** (de 10 a 20 minutos) e siga para a **Parte 8**.
 5. Apague a cópia temporária da pasta enviada.
+
+Sem perguntas: `BANCO=local IP=192.168.0.10 bash instalar.sh` ou
+`BANCO=nuvem DOMINIO=vendas.cliente.com.br DATABASE_URL='postgresql://...' bash instalar.sh`.
+
+### Passar de Local para o Supabase depois
+Em **Configuração › Banco de Dados › Alterar para Supabase**: cole o endereço do Supabase, clique em
+**Testar conexão** e depois em **Copiar dados e alterar o banco**. O sistema prepara as tabelas no Supabase,
+copia todos os dados, grava o novo endereço no `.env` e reinicia. O acesso continua pelo IP; para usar
+domínio com HTTPS, rode `bash instalar.sh` de novo (ele mantém o banco e pergunta o domínio).
+
+### Backup e restauração
+Em **Configuração › Banco de Dados** (só o administrador do sistema):
+- **Gerar e baixar backup**: arquivo `.json.gz` com todos os dados. Uma cópia fica em `/opt/haloop-vendas/backups`
+  (as 20 mais novas).
+- **Restaurar backup**: substitui todos os dados pelos do arquivo (pede para digitar RESTAURAR). Antes, guarda o
+  banco atual em `backups/`. O mesmo arquivo restaura num servidor local ou no Supabase, nos dois sentidos.
 
 ### Atualizar (servidor que já tem o sistema)
 1. Baixe o ZIP do GitHub (**Code › Download ZIP**) e envie a pasta (ex.: `vendashaloop-main`)
@@ -72,14 +90,14 @@ bash /opt/haloop-vendas/atualizar.sh --voltar
 ```
 
 ### Rodar o instalar.sh de novo
-Só para **refazer a instalação e o acesso** (ex.: trocar de IP para domínio). Ele avisa que o
-sistema já está instalado, mantém o banco, a chave secreta e a senha do certificado e guarda a
-versão anterior em `revisoes/`.
+Só para **refazer a instalação e o acesso** (ex.: depois de passar para o Supabase, usar domínio).
+Ele avisa que o sistema já está instalado, mantém o banco (e descobre se é Local ou Nuvem), a chave
+secreta e a senha do certificado e guarda a versão anterior em `revisoes/`.
 
 ### Se a porta estiver ocupada
 - **Modo domínio:** o script para e mostra qual programa usa a porta 80/443 (ex.: `apache2`).
   Se ele não serve outros sites: `sudo systemctl disable --now apache2` e rode de novo.
-  Se serve, use o modo IP.
+  Se serve, rode só pelo IP: `ACESSO=ip bash instalar.sh`.
 - **Modo IP:** o sistema fica direto na porta 3000, sem Caddy.
 
 O restante deste guia é a instalação **manual**, passo a passo, caso prefira ou precise conferir algo.

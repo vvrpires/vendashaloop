@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { comCarregando } from "@/lib/carregando";
 import { Button, Card, Field, TextInput } from "@/components/ui";
-import { getBanco, saveBanco } from "@/lib/banco.functions";
 import { salvarCertificado, statusCertificado } from "@/lib/certificado.functions";
 import { pode } from "@/lib/permissoes";
 import { ensureProfile, getEmpresa, saveEmpresa } from "@/lib/vendas.functions";
@@ -311,7 +310,6 @@ export function EmpresaPage() {
             </form>
           </Card>
           {dono ? <CertificadoCard /> : null}
-          {dono ? <BancoCard /> : null}
           <InutilizarCard />
         </>
       ) : null}
@@ -406,69 +404,6 @@ function CertificadoCard() {
     </Card>
   );
 }
-function BancoCard() {
-  const [destino, setDestino] = useState("");
-  const [url, setUrl] = useState("");
-  const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    getBanco()
-      .then((banco) => setDestino(banco.destino))
-      .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível ler o banco."));
-  }, []);
-  async function onSubmit(event) {
-    event.preventDefault();
-    setErro("");
-    setAviso("");
-    setBusy(true);
-    try {
-      const salvo = await saveBanco({ data: { url } });
-      setDestino(salvo.destino);
-      setUrl("");
-      setAviso(
-        salvo.reiniciando
-          ? "Conexão aceita. O sistema está reiniciando para usar esse banco."
-          : "Esse banco já estava em uso. As tabelas foram conferidas.",
-      );
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : "Não foi possível conectar.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Card>
-      <form className="grid gap-3" onSubmit={onSubmit}>
-        <div>
-          <h2 className="text-lg font-semibold">Banco de dados</h2>
-          <p className="mt-1 text-sm text-muted">
-            Cole o URI do Supabase, em Project Settings, Database, Connection string. Trocar o endereço aponta
-            esta instalação para outro banco. Os dados atuais não são copiados.
-          </p>
-        </div>
-        <p className="text-sm">
-          {"Em uso: "}
-          {destino || "não configurado"}
-        </p>
-        <Field label="Endereço do Supabase">
-          <TextInput
-            value={url}
-            autoComplete="off"
-            placeholder="postgresql://postgres....supabase.com:5432/postgres"
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </Field>
-        {erro ? <p className="text-sm text-danger">{erro}</p> : null}
-        {aviso ? <p className="text-sm text-ok">{aviso}</p> : null}
-        <Button type="submit" disabled={busy || !url.trim()} className="w-fit">
-          {busy ? "Testando conexão..." : "Salvar banco"}
-        </Button>
-      </form>
-    </Card>
-  );
-}
-
 // rev.52: inutilização de números da NF-e que foram pulados e nunca serão usados
 function InutilizarCard() {
   const [dados, setDados] = useState(null);

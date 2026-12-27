@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-#  Haloop Vendas - instalação do zero (rev.53)
+#  Haloop Vendas - instalação do zero (rev.59)
 #
 #  Para ATUALIZAR um servidor que já tem o sistema, use o atualizar.sh.
 #
@@ -8,27 +8,28 @@
 #     cd ~/vendashaloop-main          (ou a pasta haloop-vendas do zip)
 #     bash instalar.sh
 #
-#  Perguntas:
-#   1) Como o sistema será acessado:
-#        1 = pelo DOMÍNIO, com HTTPS (ex.: https://vendas.cliente.com.br)
-#        2 = só pelo IP, sem HTTPS (ex.: http://192.168.0.10) - rede interna
-#   2) O endereço do banco (Supabase > Connect > Session pooler)
-#   3) O domínio ou o IP
+#  Pergunta principal: onde fica o banco de dados
+#     1 = Nuvem (Supabase)  -> acesso pelo DOMÍNIO, com HTTPS
+#                              pede o endereço do Supabase e o domínio
+#     2 = Local (PostgreSQL instalado neste servidor) -> acesso pelo IP interno, sem HTTPS
+#                              instala o PostgreSQL, cria o banco e a senha sozinho; pede só o IP
 #
 #  Sem perguntas:
-#     MODO=dominio DOMINIO=vendas.cliente.com.br DATABASE_URL='postgresql://...' bash instalar.sh
-#     MODO=ip IP=192.168.0.10 DATABASE_URL='postgresql://...' bash instalar.sh
+#     BANCO=nuvem DOMINIO=vendas.cliente.com.br DATABASE_URL='postgresql://...' bash instalar.sh
+#     BANCO=local IP=192.168.0.10 bash instalar.sh
+#  (avançado: ACESSO=ip ou ACESSO=dominio troca a forma de acesso padrão do modo)
 #
 #  Num servidor já instalado ele avisa para usar o atualizar.sh. Só rode o
-#  instalar.sh de novo para refazer o acesso (trocar domínio/IP); o banco,
-#  a chave secreta e o certificado são mantidos.
+#  instalar.sh de novo para refazer o acesso; o banco, a chave secreta e o
+#  certificado são mantidos. Para passar de Local para Supabase depois, use
+#  Configuração > Banco de Dados > Alterar para Supabase (copia os dados).
 #
 #  Funciona em Ubuntu 22.04/24.04 e Debian 12/13, com o zip completo ou
 #  com o download do GitHub (vendashaloop-main).
 #
-#  Antes, pelo navegador: criar o projeto no Supabase. No modo domínio,
-#  apontar o registro A do domínio para o IP do servidor e liberar as
-#  portas 80/443 na nuvem (Oracle: Security List).
+#  Modo Nuvem, antes, pelo navegador: criar o projeto no Supabase, apontar o
+#  registro A do domínio para o IP do servidor e liberar as portas 80/443 na
+#  nuvem (Oracle: Security List).
 # =====================================================================
 set -euo pipefail
 
@@ -66,27 +67,42 @@ fi
 
 # ---------------------------------------------------------------- perguntas
 passo "Dados da instalação"
-if [ -z "${MODO:-}" ]; then
-  echo "Como o sistema será acessado?"
-  echo "  1) Pelo domínio, com HTTPS   (ex.: https://vendas.cliente.com.br)  - recomendado na internet"
-  echo "  2) Só pelo IP, sem HTTPS      (ex.: http://192.168.0.10)            - para rede interna"
-  read -rp "Escolha [1/2]: " r
-  case "$r" in 1) MODO=dominio ;; 2) MODO=ip ;; *) erro "Escolha 1 ou 2." ;; esac
-fi
-[[ "$MODO" == "dominio" || "$MODO" == "ip" ]] || erro "MODO deve ser dominio ou ip."
-
+# compatibilidade com a forma antiga (MODO=dominio|ip): vira a forma de acesso
+[ -n "${MODO:-}" ] && [ -z "${ACESSO:-}" ] && ACESSO="$MODO"
 if [ "$REINSTALAR" = "sim" ] && [ -z "${DATABASE_URL:-}" ]; then
   DATABASE_URL="$(valor_env DATABASE_URL)"
 fi
-if [ -z "${DATABASE_URL:-}" ]; then
-  echo "Cole o endereço do banco (Supabase > Connect > Session pooler, porta 5432, já com a senha)."
-  echo "Para colar no PuTTY use o botão direito do mouse."
-  read -rp "DATABASE_URL: " DATABASE_URL
+if [ -z "${BANCO:-}" ] && [ -n "${DATABASE_URL:-}" ]; then
+  # já tem banco (reinstalação ou informado): o modo vem do endereço
+  if [[ "$DATABASE_URL" =~ @(127\.0\.0\.1|localhost)(:|/) ]]; then BANCO=local; else BANCO=nuvem; fi
+  ok "banco mantido: $([ "$BANCO" = local ] && echo 'Local (PostgreSQL neste servidor)' || echo 'Nuvem (Supabase)')"
 fi
-DATABASE_URL="$(printf '%s' "$DATABASE_URL" | tr -d '[:space:]')"
-[[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || erro "O endereço do banco precisa começar com postgresql://"
-[[ "$DATABASE_URL" == *"[YOUR-PASSWORD]"* ]] && erro "Troque [YOUR-PASSWORD] pela senha do banco no endereço."
-[[ "$DATABASE_URL" == *"'"* ]] && erro "A senha do banco não pode ter aspas simples ('). Troque a senha no Supabase."
+if [ -z "${BANCO:-}" ]; then
+  echo "Onde vai ficar o banco de dados?"
+  echo "  1) Nuvem (Supabase)                      - acesso pelo domínio, com HTTPS"
+  echo "  2) Local (PostgreSQL neste servidor)     - acesso pelo IP interno, sem HTTPS"
+  read -rp "Escolha [1/2]: " r
+  case "$r" in 1) BANCO=nuvem ;; 2) BANCO=local ;; *) erro "Escolha 1 ou 2." ;; esac
+fi
+[[ "$BANCO" == "nuvem" || "$BANCO" == "local" ]] || erro "BANCO deve ser nuvem ou local."
+# a forma de acesso sai do modo do banco (sem a pergunta antiga de domínio ou IP)
+if [ -z "${ACESSO:-}" ]; then
+  if [ "$BANCO" = "nuvem" ]; then ACESSO=dominio; else ACESSO=ip; fi
+fi
+MODO="$ACESSO"
+[[ "$MODO" == "dominio" || "$MODO" == "ip" ]] || erro "ACESSO deve ser dominio ou ip."
+
+if [ "$BANCO" = "nuvem" ]; then
+  if [ -z "${DATABASE_URL:-}" ]; then
+    echo "Cole o endereço do banco (Supabase > Connect > Session pooler, porta 5432, já com a senha)."
+    echo "Para colar no PuTTY use o botão direito do mouse."
+    read -rp "DATABASE_URL: " DATABASE_URL
+  fi
+  DATABASE_URL="$(printf '%s' "$DATABASE_URL" | tr -d '[:space:]')"
+  [[ "$DATABASE_URL" =~ ^postgres(ql)?:// ]] || erro "O endereço do banco precisa começar com postgresql://"
+  [[ "$DATABASE_URL" == *"[YOUR-PASSWORD]"* ]] && erro "Troque [YOUR-PASSWORD] pela senha do banco no endereço."
+  [[ "$DATABASE_URL" == *"'"* ]] && erro "A senha do banco não pode ter aspas simples ('). Troque a senha no Supabase."
+fi
 
 if [ "$MODO" = "dominio" ]; then
   [ -n "${DOMINIO:-}" ] || read -rp "Domínio do sistema (ex.: vendas.cliente.com.br): " DOMINIO
@@ -96,7 +112,7 @@ if [ "$MODO" = "dominio" ]; then
     prog="$(porta_ocupada "$p")"
     [ -z "$prog" ] || erro "A porta $p já é usada por '$prog'. O HTTPS do domínio precisa das portas 80 e 443.
    Se '$prog' não serve outros sites:  sudo systemctl disable --now $prog   e rode o script de novo.
-   Se serve outros sites, rode de novo escolhendo a opção 2 (só pelo IP)."
+   Se serve outros sites, rode de novo só pelo IP:  ACESSO=ip bash instalar.sh"
   done
   URL="https://$DOMINIO"
   PORTA_WEB=443
@@ -119,7 +135,7 @@ fi
 ok "o sistema vai abrir em: $URL"
 
 # ---------------------------------------------------------------- 1. swap
-passo "1/9 Memória (swap)"
+passo "1/10 Memória (swap)"
 # /proc/swaps funciona sem sudo no Ubuntu e no Debian (lá o swapon não fica no PATH do usuário)
 if [ "$(tail -n +2 /proc/swaps | wc -l)" -gt 0 ]; then
   ok "swap já existe ($(tail -n +2 /proc/swaps | awk '{print $1}' | paste -sd ' '))"
@@ -138,7 +154,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 2. pacotes
-passo "2/9 Atualizando o sistema e instalando ferramentas"
+passo "2/10 Atualizando o sistema e instalando ferramentas"
 echo "iptables-persistent iptables-persistent/autosave_v4 boolean true" | sudo debconf-set-selections
 echo "iptables-persistent iptables-persistent/autosave_v6 boolean true" | sudo debconf-set-selections
 sudo apt-get update -y -qq
@@ -146,8 +162,33 @@ sudo apt-get install -y -qq curl ca-certificates gnupg openssl iptables iptables
 sudo apt-get install -y -qq dnsutils >/dev/null 2>&1 || sudo apt-get install -y -qq bind9-dnsutils >/dev/null 2>&1 || true
 ok "ferramentas instaladas"
 
-# ---------------------------------------------------------------- 3. firewall
-passo "3/9 Firewall (iptables)"
+# ---------------------------------------------------------------- 3. banco local
+passo "3/10 Banco de dados"
+if [ "$BANCO" = "local" ]; then
+  dpkg -s postgresql >/dev/null 2>&1 || sudo apt-get install -y -qq postgresql >/dev/null
+  sudo systemctl enable --now postgresql >/dev/null 2>&1 || true
+  pg() { (cd /tmp && sudo -u postgres psql -v ON_ERROR_STOP=1 -qtA "$@"); }
+  for _ in $(seq 1 15); do pg -c "select 1" >/dev/null 2>&1 && break; sleep 1; done
+  if [ -z "${DATABASE_URL:-}" ]; then
+    SENHA_DB="$(openssl rand -hex 16)"
+    if [ "$(pg -c "select 1 from pg_roles where rolname = 'haloop'")" = "1" ]; then
+      pg -c "alter role haloop with login password '$SENHA_DB'"
+    else
+      pg -c "create role haloop with login password '$SENHA_DB'"
+    fi
+    [ "$(pg -c "select 1 from pg_database where datname = 'haloop_vendas'")" = "1" ] ||
+      pg -c "create database haloop_vendas owner haloop encoding 'UTF8' template template0"
+    DATABASE_URL="postgresql://haloop:$SENHA_DB@127.0.0.1:5432/haloop_vendas"
+    ok "PostgreSQL $(pg -c 'show server_version' | cut -d' ' -f1) com o banco haloop_vendas (a senha fica só no .env)"
+  else
+    ok "PostgreSQL local mantido"
+  fi
+else
+  ok "banco na nuvem (Supabase)"
+fi
+
+# ---------------------------------------------------------------- 4. firewall
+passo "4/10 Firewall (iptables)"
 if [ "$MODO" = "dominio" ]; then PORTAS="80 443"; else PORTAS="$PORTA_WEB"; fi
 for porta in $PORTAS; do
   if sudo iptables -C INPUT -p tcp --dport "$porta" -j ACCEPT 2>/dev/null; then
@@ -159,8 +200,8 @@ for porta in $PORTAS; do
 done
 sudo netfilter-persistent save >/dev/null 2>&1 || true
 
-# ---------------------------------------------------------------- 4. node
-passo "4/9 Node.js 22"
+# ---------------------------------------------------------------- 5. node
+passo "5/10 Node.js 22"
 if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then
   ok "Node $(node -v) já instalado"
 else
@@ -169,8 +210,8 @@ else
   ok "Node $(node -v) instalado"
 fi
 
-# ---------------------------------------------------------------- 5. arquivos
-passo "5/9 Copiando o sistema para $APP"
+# ---------------------------------------------------------------- 6. arquivos
+passo "6/10 Copiando o sistema para $APP"
 sudo mkdir -p "$APP"
 if [ "$REINSTALAR" = "sim" ]; then
   sudo mkdir -p "$APP/revisoes"
@@ -178,7 +219,7 @@ if [ "$REINSTALAR" = "sim" ]; then
   sudo rm -rf "$APP/src" "$APP/pronto" "$APP/.output"
 fi
 if [ "$ORIGEM" != "$APP" ]; then
-  sudo tar -C "$ORIGEM" --exclude=./.env --exclude='./certificado.*' --exclude=./node_modules --exclude=./.git -cf - . | sudo tar -C "$APP" -xf -
+  sudo tar -C "$ORIGEM" --exclude=./.env --exclude='./certificado.*' --exclude=./node_modules --exclude=./.git --exclude=./backups -cf - . | sudo tar -C "$APP" -xf -
 fi
 sudo chown -R "$EU":"$EU" "$APP"
 chmod +x "$APP/iniciar.sh" "$APP/atualizar.sh" 2>/dev/null || true
@@ -186,14 +227,14 @@ chmod +x "$APP/iniciar.sh"
 mkdir -p "$APP/revisoes"
 ok "arquivos em $APP"
 
-# ---------------------------------------------------------------- 6. .env
-passo "6/9 Configuração (.env)"
+# ---------------------------------------------------------------- 7. .env
+passo "7/10 Configuração (.env)"
 SEGREDO="$(valor_env BETTER_AUTH_SECRET)"
 [ -n "$SEGREDO" ] || SEGREDO="$(openssl rand -hex 32)"
 CERT_SENHA="$(valor_env NFE_CERT_PASSWORD)"
 [ -f "$APP/.env" ] && cp "$APP/.env" "$APP/.env.anterior"
 {
-  echo "# Haloop Vendas - gerado pelo instalar.sh em $(date '+%d/%m/%Y %H:%M') (acesso: $MODO)"
+  echo "# Haloop Vendas - gerado pelo instalar.sh em $(date '+%d/%m/%Y %H:%M') (banco: $BANCO, acesso: $MODO)"
   echo "DATABASE_URL='$DATABASE_URL'"
   echo "BETTER_AUTH_URL='$URL'"
   echo "BETTER_AUTH_SECRET='$SEGREDO'"
@@ -204,8 +245,8 @@ CERT_SENHA="$(valor_env NFE_CERT_PASSWORD)"
 chmod 600 "$APP/.env" "$APP/.env.anterior" 2>/dev/null || true
 ok ".env pronto (somente o usuário $EU lê)"
 
-# ---------------------------------------------------------------- 7. banco
-passo "7/9 Dependências, compilação e tabelas do banco (pode levar vários minutos)"
+# ---------------------------------------------------------------- 8. banco
+passo "8/10 Dependências, compilação e tabelas do banco (pode levar vários minutos)"
 cd "$APP"
 npm install --no-audit --no-fund --loglevel=error
 set +u; set -a; . ./.env; set +a; set -u
@@ -220,8 +261,8 @@ fi
 node scripts/migrate.mjs || erro "Não consegui criar as tabelas. Confira o endereço e a senha do banco no $APP/.env e rode: cd $APP && set -a && . ./.env && set +a && node scripts/migrate.mjs"
 ok "banco pronto"
 
-# ---------------------------------------------------------------- 8. serviço
-passo "8/9 Serviço do sistema ($SERVICO)"
+# ---------------------------------------------------------------- 9. serviço
+passo "9/10 Serviço do sistema ($SERVICO)"
 sudo tee /etc/systemd/system/$SERVICO.service >/dev/null <<EOF
 [Unit]
 Description=Haloop Vendas
@@ -248,8 +289,8 @@ done
 [ "$CODIGO" = "200" ] || erro "O sistema não respondeu na porta 3000. Veja: journalctl -u $SERVICO -n 50 --no-pager"
 ok "sistema rodando (porta 3000 -> 200)"
 
-# ---------------------------------------------------------------- 9. acesso
-passo "9/9 Acesso (Caddy)"
+# ---------------------------------------------------------------- 10. acesso
+passo "10/10 Acesso (Caddy)"
 if [ "$PORTA_WEB" = "3000" ]; then
   ok "acesso direto na porta 3000 (Caddy não usado)"
 else
@@ -292,10 +333,12 @@ printf '\n\033[1;32m========================================================\033
 echo " Haloop Vendas pronto!"
 echo
 echo " Acesse:   $URL"
+echo " Banco:    $([ "$BANCO" = local ] && echo 'Local (PostgreSQL neste servidor)' || echo 'Nuvem (Supabase)')"
 if [ "$REINSTALAR" = "nao" ]; then
   echo " Usuário:  admin"
   echo " Senha:    admin   (troque em Minha conta no primeiro acesso)"
 fi
 [ "$MODO" = "ip" ] && echo " Sem HTTPS: use só na rede interna (ou pela VPN)."
+[ "$BANCO" = "local" ] && echo " Backup:   Configuração > Banco de Dados > Gerar e baixar backup (faça com frequência)."
 echo " Próximas atualizações:  bash atualizar.sh  (na pasta nova baixada do GitHub)"
 printf '\033[1;32m========================================================\033[0m\n'
