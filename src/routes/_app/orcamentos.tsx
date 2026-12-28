@@ -59,6 +59,7 @@ function blank() {
     valorPago: 0,
     parcelas: 1,
     primeiroVencimento: "",
+    prazoDias: 0,
     observacoes: "",
   };
 }
@@ -158,6 +159,11 @@ export function OrcamentosPage() {
   const salvo = draft ? rows.find((r) => r.id === draft.id) : null;
   const vendaSalva = salvo?.status === "venda" && draft?.status === "venda";
   const vendaComTitulos = vendaSalva && Number(salvo?.valorPago) > 0;
+  // rev.73: boleto ganha prazo de 10, 15 ou 20 dias
+  const boletoSelecionado =
+    String(draft?.pagamento ?? "")
+      .trim()
+      .toLowerCase() === "boleto";
   const totals = useMemo(() => {
     if (!draft)
       return {
@@ -220,7 +226,11 @@ export function OrcamentosPage() {
   // rev.55: cancelar a venda devolve o estoque (o servidor estorna os produtos)
   async function cancelarVenda() {
     if (!draft || draft.status !== "venda") return;
-    if (!confirm("Cancelar esta venda? Os produtos voltam para o estoque e os títulos em aberto são cancelados."))
+    if (
+      !confirm(
+        "Cancelar esta venda? Os produtos voltam para o estoque e os títulos em aberto são cancelados.",
+      )
+    )
       return;
     setError("");
     try {
@@ -228,7 +238,9 @@ export function OrcamentosPage() {
       const saved = await saveOrcamento({ data: next });
       setNumero(saved.numero);
       setDraft({ ...next, id: saved.id });
-      setAviso("Venda cancelada. Os produtos voltaram para o estoque e os títulos em aberto foram cancelados.");
+      setAviso(
+        "Venda cancelada. Os produtos voltaram para o estoque e os títulos em aberto foram cancelados.",
+      );
       await reload();
     } catch (err) {
       // rev.68: antes o erro (ex.: nota ativa, recebimento lançado) sumia sem aviso
@@ -380,6 +392,10 @@ export function OrcamentosPage() {
                               copy.id = "";
                               copy.status = "pendente";
                               copy.data = todayIso();
+                              // rev.73: cópia não herda vencimento nem situação de pagamento da venda original
+                              copy.primeiroVencimento = "";
+                              copy.pagStatus = "aberto";
+                              copy.valorPago = 0;
                               setNumero("");
                               setOsNumero("");
                               setDraft(copy);
@@ -755,29 +771,55 @@ export function OrcamentosPage() {
                   ))}
                 </SelectInput>
               </Field>
-              <Field label="Parcelas">
-                <SelectInput
-                  aria-label="Parcelas"
-                  value={draft.parcelas ?? 1}
-                  disabled={vendaComTitulos}
-                  onChange={(e) => setDraft({ ...draft, parcelas: Number(e.target.value) })}
-                >
-                  {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n === 1 ? "À vista" : `${n}x`}
-                    </option>
-                  ))}
-                </SelectInput>
-              </Field>
-              <Field label={(draft.parcelas ?? 1) > 1 ? "1º vencimento" : "Vencimento"}>
-                <TextInput
-                  type="date"
-                  aria-label="Primeiro vencimento"
-                  value={draft.primeiroVencimento ?? ""}
-                  disabled={vendaComTitulos}
-                  onChange={(e) => setDraft({ ...draft, primeiroVencimento: e.target.value })}
-                />
-              </Field>
+              {boletoSelecionado ? (
+                <Field label="Prazo do boleto">
+                  <SelectInput
+                    aria-label="Prazo do boleto"
+                    value={draft.prazoDias || ""}
+                    disabled={vendaComTitulos}
+                    onChange={(e) => setDraft({ ...draft, prazoDias: Number(e.target.value) || 0 })}
+                  >
+                    <option value="">Parcelas mensais</option>
+                    <option value="10">10 dias</option>
+                    <option value="15">15 dias</option>
+                    <option value="20">20 dias</option>
+                  </SelectInput>
+                </Field>
+              ) : null}
+              {!(boletoSelecionado && draft.prazoDias) ? (
+                <Field label="Parcelas">
+                  <SelectInput
+                    aria-label="Parcelas"
+                    value={draft.parcelas ?? 1}
+                    disabled={vendaComTitulos}
+                    onChange={(e) => setDraft({ ...draft, parcelas: Number(e.target.value) })}
+                  >
+                    {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n === 1 ? "À vista" : `${n}x`}
+                      </option>
+                    ))}
+                  </SelectInput>
+                </Field>
+              ) : null}
+              {boletoSelecionado && draft.prazoDias ? (
+                <p className="self-end pb-2 text-sm text-muted">
+                  Vence {draft.prazoDias} dias após a venda.
+                  {String(draft.clienteDoc ?? "").replace(/\D/g, "").length === 14
+                    ? " Cliente com CNPJ: a nota pode ser emitida antes do pagamento."
+                    : " A nota só sai após o pagamento (a exceção vale para cliente com CNPJ)."}
+                </p>
+              ) : (
+                <Field label={(draft.parcelas ?? 1) > 1 ? "1º vencimento" : "Vencimento"}>
+                  <TextInput
+                    type="date"
+                    aria-label="Primeiro vencimento"
+                    value={draft.primeiroVencimento ?? ""}
+                    disabled={vendaComTitulos}
+                    onChange={(e) => setDraft({ ...draft, primeiroVencimento: e.target.value })}
+                  />
+                </Field>
+              )}
               {vendaSalva ? (
                 <div className="sm:col-span-2 rounded border border-line p-3 text-sm">
                   <span className="font-semibold">Pagamento: </span>
@@ -943,7 +985,7 @@ export function OrcamentosPage() {
                     className="rounded border border-accent bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg hover:opacity-90"
                     href={`/emissao-nf?venda=${encodeURIComponent(draft.id)}`}
                   >
-                    Emitir no Financeiro
+                    Emitir nota
                   </a>
                 ) : null}
               </div>

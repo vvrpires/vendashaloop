@@ -28,6 +28,11 @@ type Venda = {
   qtdServicos: number;
   notas: { tipo: string; numero: string; status: string }[];
   pendente: boolean;
+  liberado: boolean;
+  motivoLiberacao: string;
+  pagamento: string;
+  prazoDias: number;
+  parcelas: number;
 };
 
 const dataBr = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
@@ -47,8 +52,13 @@ function Situacao({ v }: { v: Venda }) {
           {n.tipo === "nfe" ? "NF-e" : "NFS-e"} {n.numero}
         </span>
       ))}
-      {v.pendente ? (
+      {v.pendente && v.liberado ? (
         <span className="rounded bg-[#f5a6231f] px-1.5 py-0.5 text-xs text-[#c47f00]">A emitir</span>
+      ) : null}
+      {v.pendente && !v.liberado ? (
+        <span className="rounded bg-line px-1.5 py-0.5 text-xs text-muted" title={v.motivoLiberacao}>
+          Aguardando pagamento
+        </span>
       ) : null}
     </span>
   );
@@ -122,7 +132,8 @@ export function EmissaoNfPage() {
       <div>
         <h1 className="text-2xl font-semibold">Emissão de NF-e / NFS-e</h1>
         <p className="text-sm text-muted">
-          Vendas confirmadas. NF-e só para produtos e NFS-e só para serviços; venda mista emite as duas.
+          Vendas confirmadas. A nota sai depois do pagamento confirmado (1ª parcela no parcelado); boleto de
+          10, 15 ou 20 dias para cliente com CNPJ sai na hora. NF-e só para produtos, NFS-e só para serviços.
         </p>
       </div>
       <Card>
@@ -146,7 +157,8 @@ export function EmissaoNfPage() {
                 void carregar(e.target.value);
               }}
             >
-              <option value="pendente">A emitir</option>
+              <option value="pendente">Liberadas para emitir</option>
+              <option value="aguardando">Aguardando pagamento</option>
               <option value="emitida">Emitidas</option>
               <option value="todas">Todas</option>
             </SelectInput>
@@ -194,6 +206,12 @@ export function EmissaoNfPage() {
               Voltar à lista
             </Button>
           </div>
+          <p className={`mt-1 text-sm ${venda.liberado ? "text-[#27ae60]" : "text-[#c47f00]"}`}>
+            {venda.liberado ? `Liberada: ${venda.motivoLiberacao}.` : `Bloqueada: ${venda.motivoLiberacao}`}
+            {venda.pagamento
+              ? ` · ${venda.pagamento}${venda.prazoDias ? ` ${venda.prazoDias} dias` : venda.parcelas > 1 ? ` ${venda.parcelas}x` : ""}`
+              : ""}
+          </p>
           {podeEmitir ? (
             <NotasFiscais
               orcamentoId={venda.id}
@@ -203,6 +221,8 @@ export function EmissaoNfPage() {
               temProduto={venda.temProduto}
               temServico={venda.temServico}
               podeEmitir={podeEmitir}
+              liberado={venda.liberado}
+              motivoBloqueio={venda.motivoLiberacao}
             />
           ) : (
             <p className="mt-3 text-sm text-muted">

@@ -77,6 +77,8 @@ export function NotasFiscais({
   temProduto = true,
   temServico = true,
   podeEmitir = true,
+  liberado = true,
+  motivoBloqueio = "",
 }: {
   orcamentoId: string;
   emitindo: string;
@@ -85,6 +87,8 @@ export function NotasFiscais({
   temProduto?: boolean;
   temServico?: boolean;
   podeEmitir?: boolean;
+  liberado?: boolean;
+  motivoBloqueio?: string;
 }) {
   const [notas, setNotas] = useState<Nota[]>([]);
   const [erro, setErro] = useState("");
@@ -272,10 +276,14 @@ export function NotasFiscais({
         <div className="flex flex-wrap gap-2">
           {/* rev.65: trava por tipo de item — NF-e só produtos, NFS-e só serviços */}
           {podeEmitir && !ativa("nfse") ? (
-            <span title={temServico ? "" : "Disponível apenas para vendas com serviços"}>
+            <span
+              title={
+                !liberado ? motivoBloqueio : temServico ? "" : "Disponível apenas para vendas com serviços"
+              }
+            >
               <Button
                 type="button"
-                disabled={emitindo !== "" || !temServico}
+                disabled={emitindo !== "" || !temServico || !liberado}
                 onClick={() => void onEmitir("nfse")}
               >
                 {emitindo === "nfse" ? "Emitindo NFS-e..." : "Emitir NFS-e"}
@@ -283,10 +291,14 @@ export function NotasFiscais({
             </span>
           ) : null}
           {podeEmitir && !ativa("nfe") ? (
-            <span title={temProduto ? "" : "Disponível apenas para vendas com produtos"}>
+            <span
+              title={
+                !liberado ? motivoBloqueio : temProduto ? "" : "Disponível apenas para vendas com produtos"
+              }
+            >
               <Button
                 type="button"
-                disabled={emitindo !== "" || !temProduto}
+                disabled={emitindo !== "" || !temProduto || !liberado}
                 onClick={() => void onEmitir("nfe")}
               >
                 {emitindo === "nfe" ? "Emitindo NF-e..." : "Emitir NF-e"}

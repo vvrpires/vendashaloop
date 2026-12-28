@@ -51,7 +51,7 @@ export const MATRIZ: LinhaPermissao[] = [
   {
     tela: "tl_emissao_nf",
     nome: "Emissão de NF-e / NFS-e",
-    modulo: "Financeiro",
+    modulo: "Vendas",
     acoes: { ver: "emissao_nf" },
     extras: [{ id: "orcamentos_nota", nome: "Emitir, compartilhar, imprimir e cancelar notas" }],
   },

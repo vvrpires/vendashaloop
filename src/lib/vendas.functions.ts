@@ -100,6 +100,7 @@ function mapOrc(row) {
     pagStatus: asPag(row.pag_status),
     valorPago: num(row.valor_pago),
     parcelas: num(row.parcelas) || 1,
+    prazoDias: Number(row.prazo_dias) || 0,
     primeiroVencimento: row.primeiro_vencimento ? String(row.primeiro_vencimento).slice(0, 10) : "",
     observacoes: String(row.observacoes ?? ""),
     subtotal: num(row.subtotal),
@@ -798,6 +799,13 @@ function readOrcInput(input, requireId) {
     pagStatus: asPag(row.pagStatus),
     valorPago: Math.max(0, num(row.valorPago)),
     parcelas: Math.min(24, Math.max(1, Math.trunc(num(row.parcelas)) || 1)),
+    // rev.73: boleto com prazo (10, 15 ou 20 dias), parcela única
+    prazoDias:
+      String(row.pagamento ?? "")
+        .trim()
+        .toLowerCase() === "boleto" && [10, 15, 20].includes(Number(row.prazoDias))
+        ? Number(row.prazoDias)
+        : null,
     primeiroVencimento: /^\d{4}-\d{2}-\d{2}$/.test(String(row.primeiroVencimento ?? ""))
       ? String(row.primeiroVencimento)
       : "",
@@ -977,7 +985,8 @@ export const saveOrcamento = createServerFn({ method: "POST" })
           pagamento = ${data.pagamento},
           pag_status = ${data.pagStatus},
           valor_pago = ${data.valorPago},
-          parcelas = ${data.parcelas},
+          parcelas = ${data.prazoDias ? 1 : data.parcelas},
+          prazo_dias = ${data.prazoDias},
           primeiro_vencimento = ${data.primeiroVencimento || null},
           observacoes = ${data.observacoes},
           subtotal = ${totals.subtotal},
@@ -1019,13 +1028,13 @@ export const saveOrcamento = createServerFn({ method: "POST" })
         seq, numero, data, validade, status,
         cliente_nome, cliente_doc, cliente_telefone, cliente_email, cliente_endereco,
         itens, desconto, desconto_pct, imposto, pagamento, pag_status, valor_pago,
-        observacoes, subtotal, total, created_by, estoque_id, parcelas, primeiro_vencimento
+        observacoes, subtotal, total, created_by, estoque_id, parcelas, primeiro_vencimento, prazo_dias
       ) values (
         ${seq}, ${numero}, ${data.data}, ${data.validade}, ${data.status},
         ${data.clienteNome}, ${data.clienteDoc}, ${data.clienteTelefone}, ${data.clienteEmail}, ${data.clienteEndereco},
         ${itens}, ${data.desconto}, ${data.descontoPct}, ${data.imposto}, ${data.pagamento}, ${data.pagStatus}, ${data.valorPago},
         ${data.observacoes}, ${totals.subtotal}, ${totals.total}, ${context.userId}, ${estoqueId || null},
-        ${data.parcelas}, ${data.primeiroVencimento || null}
+        ${data.prazoDias ? 1 : data.parcelas}, ${data.primeiroVencimento || null}, ${data.prazoDias}
       )
       returning id
     `;

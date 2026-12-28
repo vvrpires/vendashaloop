@@ -84,7 +84,7 @@ export const TELAS: Tela[] = [
     name: "Emissão de NF-e / NFS-e",
     menu: "Emissão de NF-e / NFS-e",
     route: "/emissao-nf",
-    modulo: "financeiro",
+    modulo: "vendas",
     perm: "emissao_nf",
     icone: "nota",
     menuLateral: true,

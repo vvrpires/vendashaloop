@@ -83,8 +83,12 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
       await sql`delete from cd_contas_receber where orcamento_id = ${orc.id} and status = 'aberto' and valor_recebido = 0`;
     return;
   }
-  const n = Math.min(24, Math.max(1, Number(orc.parcelas) || 1));
-  const primeiro = orc.primeiroVencimento || (n > 1 ? somarMeses(orc.data, 1) : orc.data);
+  // rev.73: boleto com prazo (10/15/20 dias) = parcela única vencendo na data da venda + o prazo
+  const prazo = Number(orc.prazoDias) || 0;
+  const n = prazo ? 1 : Math.min(24, Math.max(1, Number(orc.parcelas) || 1));
+  const primeiro = prazo
+    ? new Date(Date.parse(`${orc.data}T12:00:00Z`) + prazo * 864e5).toISOString().slice(0, 10)
+    : orc.primeiroVencimento || (n > 1 ? somarMeses(orc.data, 1) : orc.data);
   const valores = dividir(total, n);
   const forma = await formaPorNome(sql, orc.pagamento);
   const desejado = valores.map((v, i) => ({ parcela: i + 1, valor: v, vencimento: somarMeses(primeiro, i) }));

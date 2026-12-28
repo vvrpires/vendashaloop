@@ -281,6 +281,10 @@ export const emitirNota = createServerFn({ method: "POST" })
     const row = (await sql`select * from cd_orcamentos where id = ${data.id}`)[0];
     if (!row) throw new Error("Orçamento não encontrado.");
     if (String(row.status) !== "venda") throw new Error("Confirme a venda antes de emitir a nota.");
+    // rev.73: só após o pagamento confirmado (exceção: boleto 10/15/20 dias para CNPJ)
+    const { liberacaoNota } = await import("@/lib/liberacao-nota.server");
+    const lib = await liberacaoNota(sql, row);
+    if (!lib.liberado) throw new Error(`Nota ainda não liberada: ${lib.motivo}`);
     const emp = (await sql`select * from cd_empresa where id = 1`)[0];
     if (!emp || !String(emp.nome ?? "").trim())
       throw new Error("Cadastre a empresa em Gestão de TI › Cadastro da Empresa antes de emitir a nota.");
@@ -624,7 +628,9 @@ export const listarVendasNota = createServerFn({ method: "GET" })
       busca: String(row.busca ?? "")
         .trim()
         .slice(0, 80),
-      situacao: ["pendente", "emitida", "todas"].includes(row.situacao) ? row.situacao : "todas",
+      situacao: ["pendente", "aguardando", "emitida", "todas"].includes(row.situacao)
+        ? row.situacao
+        : "todas",
       de: /^\d{4}-\d{2}-\d{2}$/.test(String(row.de ?? "")) ? String(row.de) : "",
       ate: /^\d{4}-\d{2}-\d{2}$/.test(String(row.ate ?? "")) ? String(row.ate) : "",
     };
@@ -646,6 +652,7 @@ export const listarVendasNota = createServerFn({ method: "GET" })
     const busca = `%${data.busca.toLowerCase()}%`;
     const rows = await sql`
       select o.id, o.numero, o.data, o.cliente_nome, o.cliente_doc, o.total, o.itens, o.os_numero,
+             o.pagamento, o.prazo_dias, o.pag_status, o.parcelas,
              coalesce(u.name, '') as vendedor,
              (select json_agg(json_build_object('tipo', n.tipo, 'numero', n.numero, 'status', n.status)
                               order by n.created_at)
@@ -662,6 +669,9 @@ export const listarVendasNota = createServerFn({ method: "GET" })
     `;
     const produtos = await sql`select descricao, tipo from cd_produtos`;
     const tipoDe = new Map(produtos.map((p) => [String(p.descricao).trim().toLowerCase(), p.tipo]));
+    const { liberacaoNota } = await import("@/lib/liberacao-nota.server");
+    const libs = new Map();
+    for (const row of rows) libs.set(String(row.id), await liberacaoNota(sql, row));
     const lista = rows.map((row) => {
       const itens = JSON.parse(String(row.itens ?? "[]")).filter((i) => String(i.desc ?? "").trim());
       const ehProduto = (i) => tipoDe.get(String(i.desc).trim().toLowerCase()) === "produto";
@@ -689,12 +699,23 @@ export const listarVendasNota = createServerFn({ method: "GET" })
         qtdServicos: itens.filter((i) => !ehProduto(i)).length,
         notas,
         pendente,
+        liberado: libs.get(String(row.id)).liberado,
+        motivoLiberacao: libs.get(String(row.id)).motivo,
+        pagamento: String(row.pagamento ?? ""),
+        prazoDias: Number(row.prazo_dias) || 0,
+        parcelas: Number(row.parcelas) || 1,
       };
     });
     return {
       podeEmitir: emite,
       vendas: lista.filter((v) =>
-        data.situacao === "pendente" ? v.pendente : data.situacao === "emitida" ? !v.pendente : true,
+        data.situacao === "pendente"
+          ? v.pendente && v.liberado
+          : data.situacao === "aguardando"
+            ? v.pendente && !v.liberado
+            : data.situacao === "emitida"
+              ? !v.pendente
+              : true,
       ),
     };
   });
