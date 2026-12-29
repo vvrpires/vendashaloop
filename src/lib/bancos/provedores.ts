@@ -60,6 +60,37 @@ export const PROVEDORES: Provedor[] = [
       },
     ],
   },
+  {
+    id: "cora",
+    nome: "Banco Cora (Integração Direta)",
+    descricao:
+      "Conta PJ Cora com Integração Direta (plano Cora Pro): boleto com QR Code Pix, Pix e aviso automático de pagamento. Usa o Client ID e o par certificado/chave gerados pela Cora (um par para teste e outro para produção). Cartão de crédito não é oferecido pela API da Cora.",
+    recursos: ["testar", "pix", "boleto", "webhook"],
+    campos: [
+      {
+        id: "clientId",
+        label: "Client ID",
+        tipo: "segredo",
+        obrigatorio: true,
+        ajuda: "Conta › Integrações › Integração Direta.",
+      },
+      {
+        id: "certificado",
+        label: "Certificado (.pem)",
+        tipo: "arquivo",
+        obrigatorio: true,
+        aceita: ".pem,.crt",
+        ajuda: "certificate.pem do mesmo ambiente escolhido acima.",
+      },
+      {
+        id: "chavePrivada",
+        label: "Chave privada (.key)",
+        tipo: "arquivo",
+        obrigatorio: true,
+        aceita: ".key,.pem",
+      },
+    ],
+  },
 ];
 
 export const provedorPorId = (id: string) => PROVEDORES.find((p) => p.id === id) ?? null;

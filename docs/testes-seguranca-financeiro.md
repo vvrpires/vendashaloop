@@ -145,3 +145,21 @@ a conexão é recusada.
 ### Pendente fora do ambiente de teste
 - Teste com o **sandbox real do Banco Inter** (precisa das credenciais da aplicação no Internet Banking PJ).
 - Webhook em produção exige endereço **HTTPS público** (domínio apontando para o IP fixo, porta 443).
+
+## rev.75 — Banco Cora (Integração Direta)
+
+Testado contra um servidor que imita a API da Cora (stage) com mTLS: sem o certificado de cliente, a conexão é recusada.
+
+| Teste | Resultado |
+|---|---|
+| Testar Conexão (token só com Client ID + mTLS, depois `GET /endpoints/`) | ok; ativar só depois do teste |
+| Boleto com Pix de R$ 120,00 | emitido com `Idempotency-Key` (UUID derivado da cobrança: reenviar não duplica na Cora); linha digitável e Pix copia e cola na tela |
+| Segunda cobrança para o mesmo título | recusado |
+| Cobrança de R$ 3,00 | recusado antes de chamar a Cora (mínimo R$ 5,00) |
+| Webhook com token errado | **401** |
+| Aviso com o id de uma cobrança que não é nossa | ignorado, sem nenhuma consulta à Cora |
+| Aviso antes do pagamento | o sistema consulta a Cora, vê OPEN e não baixa nada |
+| Aviso depois do pagamento | consulta a Cora, vê PAID e R$ 120,00: 1 baixa na conta ligada à integração |
+| Mesmo aviso repetido (sem corpo ou com JSON) | "repetido": nenhuma baixa nem movimento a mais |
+| O aviso da Cora pode vir sem corpo | o id vem do cabeçalho `webhook-resource-id`; status, valor e data sempre vêm da consulta na API, nunca do aviso |
+| Log do servidor | 0 ocorrências do Client ID e do token da Cora |

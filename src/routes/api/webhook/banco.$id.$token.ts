@@ -19,7 +19,13 @@ export const Route = createFileRoute("/api/webhook/banco/$id/$token")({
           if (texto.length > LIMITE_WEBHOOK) return json(413, { erro: "corpo grande demais" });
           const id = Number(params.id);
           if (!Number.isInteger(id) || id <= 0) return json(401, { erro: "não autorizado" });
-          const r = await receberWebhook(id, String(params.token ?? "").slice(0, 200), texto);
+          // só os cabeçalhos de webhook que os bancos usam (nada de cookies/autorização)
+          const cabecalhos: Record<string, string> = {};
+          for (const nome of ["webhook-event-id", "webhook-event-type", "webhook-resource-id"]) {
+            const v = request.headers.get(nome);
+            if (v) cabecalhos[nome] = v.slice(0, 120);
+          }
+          const r = await receberWebhook(id, String(params.token ?? "").slice(0, 200), texto, cabecalhos);
           return json(r.status, r.corpo);
         } catch {
           // sem detalhes na resposta nem no log (o corpo pode ter dados do pagador)

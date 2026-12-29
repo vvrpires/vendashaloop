@@ -1,3 +1,4 @@
+import { cora } from "@/lib/bancos/cora.server";
 import { inter } from "@/lib/bancos/inter.server";
 import { manualOfx } from "@/lib/bancos/manual_ofx.server";
 import type { AdaptadorBancario } from "@/lib/bancos/tipos";
@@ -6,6 +7,7 @@ import type { AdaptadorBancario } from "@/lib/bancos/tipos";
 const ADAPTADORES: Record<string, AdaptadorBancario> = {
   manual_ofx: manualOfx,
   inter,
+  cora,
 };
 
 export function adaptador(provedor: string) {

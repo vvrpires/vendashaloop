@@ -56,5 +56,16 @@ export interface AdaptadorBancario {
     ambiente: Ambiente,
     url: string,
   ): Promise<{ ok: boolean; mensagem: string }>;
-  processarWebhook?(corpo: unknown): EventoWebhook[];
+  processarWebhook?(corpo: unknown, cabecalhos?: Record<string, string>): EventoWebhook[];
+  // rev.75: provedor que avisa só "algo mudou" (Cora): o status é confirmado na API antes da baixa
+  confirmarCobranca?(
+    c: Credenciais,
+    ambiente: Ambiente,
+    externoId: string,
+  ): Promise<{
+    situacao: "pago" | "cancelado" | "outro";
+    valor: number;
+    data: string;
+    status: string;
+  } | null>;
 }

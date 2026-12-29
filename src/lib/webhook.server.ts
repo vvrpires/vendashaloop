@@ -4,27 +4,57 @@ import { emTransacao, getSql } from "@/lib/db";
 
 export const LIMITE_WEBHOOK = 256 * 1024;
 
-export async function receberWebhook(id: number, token: string, corpoTexto: string) {
+export async function receberWebhook(
+  id: number,
+  token: string,
+  corpoTexto: string,
+  cabecalhos: Record<string, string> = {},
+) {
   const { tokenConfere } = await import("@/lib/segredos.server");
   const { adaptador } = await import("@/lib/bancos/index.server");
   const { baixarTitulo } = await import("@/lib/titulos.server");
   const sql = await getSql();
   const integ = (
-    await sql`select id, provedor, ativo, webhook_token_hash from cd_integracoes_bancarias where id = ${id}`
+    await sql`select id, provedor, ambiente, ativo, webhook_token_hash, credenciais_cifradas
+              from cd_integracoes_bancarias where id = ${id}`
   )[0];
   // mesma resposta para integração inexistente e token errado (não revela quais ids existem)
   if (!integ || !tokenConfere(token, integ.webhook_token_hash))
     return { status: 401, corpo: { erro: "não autorizado" } };
   if (!integ.ativo) return { status: 409, corpo: { erro: "integração inativa" } };
-  let corpo;
-  try {
-    corpo = JSON.parse(corpoTexto);
-  } catch {
-    return { status: 400, corpo: { erro: "JSON inválido" } };
-  }
   const a = adaptador(integ.provedor);
+  let corpo = null;
+  if (corpoTexto.trim()) {
+    try {
+      corpo = JSON.parse(corpoTexto);
+    } catch {
+      return { status: 400, corpo: { erro: "JSON inválido" } };
+    }
+  } else if (!a.confirmarCobranca) return { status: 400, corpo: { erro: "corpo vazio" } };
   if (!a.processarWebhook) return { status: 400, corpo: { erro: "provedor sem webhook" } };
-  const eventos = a.processarWebhook(corpo);
+  let eventos = a.processarWebhook(corpo, cabecalhos);
+  // rev.75: provedor que só avisa (Cora): status, valor e data vêm da consulta na API do banco, não do aviso
+  if (a.confirmarCobranca && eventos.length) {
+    const { decifrarTexto } = await import("@/lib/segredos.server");
+    const cred = JSON.parse(decifrarTexto(integ.credenciais_cifradas));
+    const confirmados = [];
+    for (const ev of eventos.slice(0, 20)) {
+      const cob = (
+        await sql`select 1 from cd_cobrancas_bancarias where integracao_id = ${integ.id} and externo_id = ${ev.externoId}`
+      )[0];
+      if (!cob) continue; // cobrança que não é nossa: nem consulta o banco
+      const real = await a.confirmarCobranca(cred, integ.ambiente, ev.externoId);
+      if (!real) continue;
+      confirmados.push({
+        eventoId: `${ev.externoId}:${real.status}`,
+        externoId: ev.externoId,
+        situacao: real.situacao,
+        valor: real.valor,
+        data: real.data,
+      });
+    }
+    eventos = confirmados;
+  }
   const resultado = { recebidos: eventos.length, baixados: 0, repetidos: 0, ignorados: 0 };
   for (const ev of eventos) {
     await emTransacao(async (tx) => {
