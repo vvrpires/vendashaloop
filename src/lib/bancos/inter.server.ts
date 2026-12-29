@@ -140,6 +140,13 @@ export const inter: AdaptadorBancario = {
           telefone: so(d.pagador.telefone).slice(-9),
           ddd: so(d.pagador.telefone).slice(-11, -9),
         },
+        // rev.81: multa e juros por atraso cobrados pelo próprio banco
+        ...(d.encargos?.multaPct > 0
+          ? { multa: { codigo: "PERCENTUAL", taxa: Number(d.encargos.multaPct.toFixed(2)) } }
+          : {}),
+        ...(d.encargos?.jurosMesPct > 0
+          ? { mora: { codigo: "TAXAMENSAL", taxa: Number(d.encargos.jurosMesPct.toFixed(2)) } }
+          : {}),
       },
     });
     if (r.status !== 200 && r.status !== 201) throw new Error(`O Inter recusou o boleto: ${motivo(r)}`);

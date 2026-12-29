@@ -349,6 +349,22 @@ export async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
     )[0];
     if (w?.webhook_token_cifrado) webhookUrl = urlWebhook(integ.id, decifrarTexto(w.webhook_token_cifrado));
   }
+  // rev.81: multa e juros da regra do cliente (CPF/CNPJ) vão no boleto
+  let encargos = { multaPct: 0, jurosMesPct: 0 };
+  if (tipo === "boleto") {
+    const { garantirTaxaLegal, regraDo } = await import("@/lib/encargos.server");
+    const cfg = await garantirTaxaLegal(sql);
+    if (cfg.enviarBanco) {
+      const r = regraDo(cfg, pagador.documento);
+      encargos = { multaPct: r.multaPct, jurosMesPct: r.jurosMesPct };
+      // a Cora aceita no máximo 2% de multa e 1% ao mês de juros
+      if (integ.provedor === "cora")
+        encargos = {
+          multaPct: Math.min(2, encargos.multaPct),
+          jurosMesPct: Math.min(1, encargos.jurosMesPct),
+        };
+    }
+  }
   const gerada =
     tipo === "link"
       ? await a.gerarLink!(cred, integ.ambiente, {
@@ -365,13 +381,15 @@ export async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
             vencimento: String(t.venc) < hojeIso ? hojeIso : String(t.venc),
             pagador,
             descricao,
+            encargos,
           })
         : await a.gerarPix!(cred, integ.ambiente, { valor, descricao, pagador, seuNumero: `R${t.id}` });
   await sql`
     insert into cd_cobrancas_bancarias (integracao_id, receber_id, tipo, externo_id, seu_numero, valor, vencimento,
-      linha_digitavel, pix_copia_cola, link_url, usuario_id)
+      linha_digitavel, pix_copia_cola, link_url, usuario_id, multa_pct, juros_pct)
     values (${integ.id}, ${t.id}, ${tipo}, ${gerada.externoId}, ${`R${t.id}`}, ${valor}, ${t.venc},
-            ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${gerada.linkUrl ?? ""}, ${userId})
+            ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${gerada.linkUrl ?? ""}, ${userId},
+            ${encargos.multaPct}, ${Math.round(encargos.jurosMesPct * 1e4) / 1e4})
   `;
   return {
     ...gerada,

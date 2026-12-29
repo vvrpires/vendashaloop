@@ -100,12 +100,17 @@ export async function receberWebhook(
         const saldo = Math.round((Number(t.valor) - Number(t.valor_recebido)) * 100);
         const pago = Math.round(ev.valor * 100);
         // pago a mais = juros/multa; a menos = baixa parcial
-        const juros = pago > saldo ? (pago - saldo) / 100 : 0;
+        // rev.81: o que veio a mais = multa (até a % do boleto sobre o saldo) + juros (o resto)
+        const excesso = pago > saldo ? pago - saldo : 0;
+        const multaC = Math.min(excesso, Math.round((saldo * Number(cob.multa_pct || 0)) / 100));
+        const multa = multaC / 100;
+        const juros = (excesso - multaC) / 100;
         await baixarTitulo(tx, "receber", {
           id: cob.receber_id,
           data: ev.data || new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10),
           valor: ev.valor,
           juros,
+          multa,
           desconto: 0,
           contaId: conta.id,
           formaId: null,

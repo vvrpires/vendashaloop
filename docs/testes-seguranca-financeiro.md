@@ -243,3 +243,25 @@ A Cora registra o boleto na CIP (câmara dos bancos), que recusa CPF/CNPJ invál
 | Cora recusa sempre por CIP | mensagem explicando que os dados passaram na conferência e que é instabilidade da Cora |
 | Cliente completo e válido | boleto emitido na 1ª tentativa, com o endereço completo |
 | Pix na Cora | continua sem exigir endereço (só CPF/CNPJ válido e nome) |
+
+## rev.81 — Multa e juros por atraso conforme a lei
+
+Regras: cliente CPF (consumo) multa até 2% (CDC, art. 52, § 1º) e juros combinados até o dobro da taxa legal; cliente CNPJ, o combinado (multa até o valor da dívida, CC art. 412). Sem taxa combinada: taxa legal (CC art. 406, Lei 14.905/2024), juros simples pro rata die. Taxa legal = max[(Fator Selic do mês anterior, 8 casas / (1 + IPCA-15 do mês anterior)) − 1; 0] (Resolução CMN 5.171/2024), buscada no SGS do Banco Central (séries 11 e 7478).
+
+| Teste | Resultado |
+|---|---|
+| Fórmula da taxa legal contra os comunicados do BC | dez/2025: 0,851001% (igual); mai/2026: 0,198293% (igual) |
+| Atualizar pelo Banco Central | dez/2026: 0,747751% ao mês, referência 12/2026 |
+| Taxa digitada (BC fora do ar) | gravada como "digitada" |
+| Multa CPF 3% | recusado: "não pode passar de 2% (CDC, art. 52, § 1º)" |
+| Juros CPF fixo 1,5% com taxa legal 0,612345% | recusado: "não podem passar do dobro da taxa legal (… = 1,22469% ao mês)" |
+| Juros CPF fixo 1,2% | aceito |
+| Vendedor salva multa/juros pela API | **403** |
+| Baixa de título CPF R$ 100 com 30 dias de atraso (taxa legal 0,612345%) | sugere multa 2,00 e juros 0,61, com o cálculo na tela |
+| Baixa de título CNPJ R$ 100 com 30 dias (juros 1% a.m.) | sugere multa 2,00 e juros 1,00 |
+| Desconto sem motivo | recusado: "Informe o motivo do desconto." |
+| Desconto com motivo | gravado: valor 102,00 = 100 + multa 2,00 + juros 0,61 − desconto 0,61 (motivo no histórico) |
+| Boleto Inter (CPF) | `multa {PERCENTUAL, 2}` e `mora {TAXAMENSAL, 0.61}` no corpo |
+| Boleto Cora (CNPJ) | `fine {rate: 2}` e `interest {rate: 1}` (a Cora aceita até 1% a.m.) |
+| Aviso de pagamento da Cora com R$ 52,50 num boleto de R$ 50 | baixa separada: multa 1,00 (2%) e juros 1,50; título pago |
+| Erro na geração da cobrança | a mensagem diz o que foi tentado (Pix, boleto ou link), o banco e a forma da venda |

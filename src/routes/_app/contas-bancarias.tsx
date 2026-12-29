@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ConfigEncargos } from "@/components/config-encargos";
 import { useEffect, useState } from "react";
 import { CampoMoeda } from "@/components/campo-moeda";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
@@ -113,6 +114,7 @@ export function ContasBancariasPage({
       ? [
           ["formas", "Formas de pagamento"],
           ["categorias", "Categorias"],
+          ["encargos", "Multa e juros"],
         ]
       : []),
   ];
@@ -644,6 +646,8 @@ export function ContasBancariasPage({
           </div>
         </Card>
       ) : null}
+
+      {aba === "encargos" ? <ConfigEncargos /> : null}
 
       {aba === "categorias" ? (
         <Card>

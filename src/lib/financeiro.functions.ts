@@ -627,7 +627,11 @@ function lerBaixa(input) {
     data: String(row.data),
     valor: lerValor(row.valor),
     juros: lerValor(row.juros ?? 0, { positivo: false, campo: "Juros" }),
+    multa: lerValor(row.multa ?? 0, { positivo: false, campo: "Multa" }),
     desconto: lerValor(row.desconto ?? 0, { positivo: false, campo: "Desconto" }),
+    motivoDesconto: String(row.motivoDesconto ?? "")
+      .trim()
+      .slice(0, 200),
     contaId: Number(row.contaId) || 0,
     formaId: Number(row.formaId) || 0,
   };
@@ -638,7 +642,10 @@ export const baixarReceber = createServerFn({ method: "POST" })
   .validator(lerBaixa)
   .handler(async ({ context, data }) => {
     const who = await acesso(context.userId, "contas_receber_baixar");
-    if (data.juros < 0 || data.desconto < 0) throw new Error("Juros e desconto não podem ser negativos.");
+    if (data.juros < 0 || data.desconto < 0 || data.multa < 0)
+      throw new Error("Multa, juros e desconto não podem ser negativos.");
+    // rev.81: desconto na baixa (inclusive abrir mão da multa/juros calculados) fica registrado com o motivo
+    if (data.desconto > 0 && data.motivoDesconto.length < 3) throw new Error("Informe o motivo do desconto.");
     const { baixarTitulo } = await import("@/lib/titulos.server");
     return emTransacao((sql) =>
       baixarTitulo(sql, "receber", {
@@ -670,7 +677,9 @@ export const listBaixas = createServerFn({ method: "GET" })
       data: String(b.dia),
       valor: Number(b.valor),
       juros: Number(b.juros),
+      multa: Number(b.multa ?? 0),
       desconto: Number(b.desconto),
+      motivoDesconto: String(b.motivo_desconto ?? ""),
       abatido: Number(b.abatido),
       conta: String(b.conta),
       forma: String(b.forma),
@@ -1489,4 +1498,104 @@ export const relatorioFinanceiro = createServerFn({ method: "GET" })
         saldo: Number(v.saldo),
       })),
     };
+  });
+
+// ---------- rev.81: multa e juros por atraso ----------
+export const getEncargos = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    await acesso(context.userId, "contas_receber");
+    const { garantirTaxaLegal, avisosEncargos, mesAtual } = await import("@/lib/encargos.server");
+    const sql = await getSql();
+    const c = await garantirTaxaLegal(sql);
+    const { tem, quem } = await import("@/lib/acesso.server");
+    return {
+      ...c,
+      avisos: avisosEncargos(c),
+      mes: mesAtual(),
+      podeEditar: tem(await quem(context.userId), "financeiro_config"),
+    };
+  });
+
+export const saveEncargos = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const r = input ?? {};
+    const n = (v, campo) => {
+      const x = Number(String(v ?? 0).replace(",", "."));
+      if (!Number.isFinite(x)) throw new Error(`${campo} inválido.`);
+      return Math.round(x * 1e4) / 1e4;
+    };
+    const modo = (v) => (v === "fixo" || v === "nenhum" ? v : "legal");
+    return {
+      multaPf: n(r.multaPf, "Multa CPF"),
+      jurosPfModo: modo(r.jurosPfModo),
+      jurosPf: n(r.jurosPf, "Juros CPF"),
+      multaPj: n(r.multaPj, "Multa CNPJ"),
+      jurosPjModo: modo(r.jurosPjModo),
+      jurosPj: n(r.jurosPj, "Juros CNPJ"),
+      enviarBanco: r.enviarBanco !== false,
+    };
+  })
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "financeiro_config");
+    const { lerConfigEncargos, validarEncargos } = await import("@/lib/encargos.server");
+    const sql = await getSql();
+    const atual = await lerConfigEncargos(sql);
+    const erros = validarEncargos({ ...atual, ...data });
+    if (erros.length) throw new Error(erros.join(" "));
+    await sql`
+      update cd_config_encargos set multa_pf = ${data.multaPf}, juros_pf_modo = ${data.jurosPfModo},
+        juros_pf = ${data.jurosPf}, multa_pj = ${data.multaPj}, juros_pj_modo = ${data.jurosPjModo},
+        juros_pj = ${data.jurosPj}, enviar_banco = ${data.enviarBanco}, atualizado_por = ${who.userId},
+        atualizado_em = now()
+      where id = 1`;
+    return { ok: true };
+  });
+
+// taxa legal: busca no Banco Central ou grava o valor divulgado, digitado
+export const atualizarTaxaLegal = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    const r = input ?? {};
+    const manual =
+      r.manual === undefined || r.manual === null || r.manual === ""
+        ? null
+        : Number(String(r.manual).replace(",", "."));
+    if (manual !== null && !(manual >= 0 && manual < 10)) throw new Error("Taxa legal inválida (% ao mês).");
+    return { manual };
+  })
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, "financeiro_config");
+    const { garantirTaxaLegal, mesAtual } = await import("@/lib/encargos.server");
+    const sql = await getSql();
+    if (data.manual !== null) {
+      await sql`update cd_config_encargos set taxa_legal = ${Math.round(data.manual * 1e6) / 1e6},
+                taxa_legal_ref = ${mesAtual()}, taxa_legal_origem = 'manual', taxa_legal_em = now() where id = 1`;
+      return { ok: true, origem: "manual" };
+    }
+    const c = await garantirTaxaLegal(sql, true);
+    return { ok: true, origem: c.taxaLegalOrigem, taxa: c.taxaLegal };
+  });
+
+// valores sugeridos para a baixa de um título vencido
+export const calcularEncargosTitulo = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => {
+    if (!dataValida(input?.data)) throw new Error("Data inválida.");
+    return { id: Number(input?.id) || 0, data: String(input.data) };
+  })
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, "contas_receber_baixar");
+    const { garantirTaxaLegal, calcularEncargos } = await import("@/lib/encargos.server");
+    const sql = await getSql();
+    const t = (
+      await sql`select r.valor, r.valor_recebido, r.vencimento::text as venc,
+                       coalesce(nullif(r.cliente_doc, ''), c.documento, '') as doc
+                from cd_contas_receber r left join cd_clientes c on c.id = r.cliente_id where r.id = ${data.id}`
+    )[0];
+    if (!t) throw new Error("Título não encontrado.");
+    const cfg = await garantirTaxaLegal(sql);
+    const saldo = Math.round((Number(t.valor) - Number(t.valor_recebido)) * 100) / 100;
+    return calcularEncargos(cfg, { saldo, vencimento: String(t.venc), documento: String(t.doc) }, data.data);
   });

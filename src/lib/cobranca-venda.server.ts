@@ -124,7 +124,11 @@ export async function solicitarPagamentoVenda(sql, orcamentoId, userId) {
           await cobrarTitulo(sql, integ, t.id, tipo, userId);
           gerados += 1;
         } catch (err) {
-          falhas.push(`Parcela ${t.parcela}: ${err instanceof Error ? err.message : "falhou"}`);
+          // rev.81: diz o que foi tentado (Pix, boleto ou link) e em qual banco
+          const oque = tipo === "pix" ? "Pix" : tipo === "link" ? "link de pagamento" : "boleto";
+          falhas.push(
+            `Parcela ${t.parcela} (${oque} na ${integ.nome}, forma ${orc.pagamento}): ${err instanceof Error ? err.message : "falhou"}`,
+          );
           break; // o banco recusou: não insiste nas próximas
         }
       }

@@ -161,7 +161,16 @@ async function emitir(c, ambiente, d, formas) {
     code: String(d.seuNumero || "").slice(0, 64),
     customer: cliente(d.pagador),
     services: [{ name: String(d.descricao || "COBRANCA").slice(0, 255), amount: valor }],
-    payment_terms: { due_date: d.vencimento },
+    payment_terms: {
+      due_date: d.vencimento,
+      // rev.81: multa (%) e juros (% ao mês; a Cora aceita até 1% ao mês) por atraso, cobrados pelo banco
+      ...(d.encargos?.multaPct > 0
+        ? { fine: { rate: Number(Math.min(2, d.encargos.multaPct).toFixed(2)) } }
+        : {}),
+      ...(d.encargos?.jurosMesPct > 0
+        ? { interest: { rate: Number(Math.min(1, d.encargos.jurosMesPct).toFixed(2)) } }
+        : {}),
+    },
     payment_forms: formas,
   };
   // A recusa "not registered in CIP" também acontece por instabilidade da Cora (intermitente): tenta de novo
@@ -182,7 +191,7 @@ async function emitir(c, ambiente, d, formas) {
   if (r.status !== 200 && r.status !== 201) {
     if (CIP.test(motivo(r)))
       throw new Error(
-        "A Cora não conseguiu registrar o boleto na CIP (a câmara dos bancos), mesmo tentando 3 vezes. O CPF/CNPJ e o endereço do cliente passaram na conferência; isso costuma ser instabilidade da Cora. Tente de novo em alguns minutos. Se continuar, abra um chamado na Cora com o horário da tentativa.",
+        `A Cora não conseguiu registrar a cobrança${formas.includes("BANK_SLIP") ? " (boleto)" : " (Pix)"} na CIP (a câmara dos bancos), mesmo tentando 3 vezes. O CPF/CNPJ e o endereço do cliente passaram na conferência; isso costuma ser instabilidade da Cora. Tente de novo em alguns minutos. Se continuar, abra um chamado na Cora com o horário da tentativa.`,
       );
     throw new Error(`A Cora recusou a cobrança: ${motivo(r)}`);
   }

@@ -240,12 +240,14 @@ export async function baixarTitulo(sql, tipo: "receber" | "pagar", b) {
   if (!conta?.ativo) throw new Error("Escolha uma conta ativa.");
   const valor = centavos(b.valor);
   const juros = centavos(b.juros || 0);
+  const multa = centavos(b.multa || 0); // rev.81
   const desconto = centavos(b.desconto || 0);
   if (valor <= 0) throw new Error("O valor da baixa precisa ser maior que zero.");
-  if (juros < 0 || desconto < 0) throw new Error("Juros e desconto não podem ser negativos.");
-  const abatido = valor - juros + desconto;
+  if (juros < 0 || desconto < 0 || multa < 0)
+    throw new Error("Multa, juros e desconto não podem ser negativos.");
+  const abatido = valor - juros - multa + desconto;
   const saldo = centavos(t.valor) - centavos(t.quitado);
-  if (abatido <= 0) throw new Error("Os juros não podem ser maiores que o valor pago.");
+  if (abatido <= 0) throw new Error("A multa e os juros não podem ser maiores que o valor pago.");
   if (abatido > saldo)
     throw new Error(`O valor abate mais que o saldo do título (saldo: ${brl(reais(saldo))}).`);
   if (tipo === "pagar" && conta.tipo === "caixa") {
@@ -271,10 +273,11 @@ export async function baixarTitulo(sql, tipo: "receber" | "pagar", b) {
   )[0];
   const baixa = (
     await sql`
-    insert into cd_baixas_financeiras (receber_id, pagar_id, data, valor, juros, desconto, abatido, conta_id,
-      forma_pagamento_id, movimento_id, origem, usuario_id)
+    insert into cd_baixas_financeiras (receber_id, pagar_id, data, valor, juros, multa, desconto, motivo_desconto,
+      abatido, conta_id, forma_pagamento_id, movimento_id, origem, usuario_id)
     values (${tipo === "receber" ? t.id : null}, ${tipo === "pagar" ? t.id : null}, ${b.data}, ${reais(valor)},
-            ${reais(juros)}, ${reais(desconto)}, ${reais(abatido)}, ${conta.id}, ${b.formaId ?? null}, ${mov.id},
+            ${reais(juros)}, ${reais(multa)}, ${reais(desconto)}, ${String(b.motivoDesconto ?? "").slice(0, 200)},
+            ${reais(abatido)}, ${conta.id}, ${b.formaId ?? null}, ${mov.id},
             ${b.origem || "manual"}, ${String(b.usuarioId ?? "")})
     returning id
   `

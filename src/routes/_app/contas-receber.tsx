@@ -8,6 +8,7 @@ import { caixaAlta } from "@/lib/mascaras";
 import { brl } from "@/lib/money";
 import {
   baixarReceber,
+  calcularEncargosTitulo,
   cancelarReceber,
   estornarBaixaReceber,
   listBaixas,
@@ -66,9 +67,12 @@ export function ContasReceberPage() {
     data: string;
     valor: number;
     juros: number;
+    multa: number;
     desconto: number;
+    motivoDesconto: string;
     contaId: string;
     formaId: string;
+    calculo?: string;
   }>(null);
   const [historico, setHistorico] = useState<{
     t: Titulo;
@@ -130,18 +134,47 @@ export function ContasReceberPage() {
     const f = op?.formas.find((x) => String(x.id) === String(formaId));
     return String(f?.contaId ?? op?.contas.find((c) => c.padrao)?.id ?? "");
   }
-  function abrirBaixa(t: Titulo) {
+  // rev.81: valor recebido acompanha multa, juros e desconto (saldo + multa + juros − desconto)
+  const recalcular = (b) => ({
+    ...b,
+    valor: Math.max(0, Math.round((b.t.saldo + b.multa + b.juros - b.desconto) * 100) / 100),
+  });
+  // rev.81: título vencido já abre com a multa e os juros da lei/configuração (o Financeiro confere)
+  async function sugerirEncargos(b, data: string) {
+    try {
+      const c = await calcularEncargosTitulo({ data: { id: b.t.id, data } });
+      const calculo =
+        c.dias > 0
+          ? `${c.dias} dia(s) de atraso · cliente ${c.tipo}: multa ${c.multaPct}% + juros ${c.jurosMesPct.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}% ao mês${c.modo === "legal" ? " (taxa legal)" : ""}`
+          : "";
+      return {
+        ...b,
+        data,
+        multa: c.multa,
+        juros: c.juros,
+        valor: Math.round((b.t.saldo + c.multa + c.juros) * 100) / 100,
+        calculo,
+      };
+    } catch {
+      return { ...b, data };
+    }
+  }
+  async function abrirBaixa(t: Titulo) {
     setNovo(null);
     setHistorico(null);
-    setBaixa({
+    const b = {
       t,
       data: dados?.hoje ?? "",
       valor: t.saldo,
       juros: 0,
+      multa: 0,
       desconto: 0,
+      motivoDesconto: "",
       formaId: String(t.formaId ?? ""),
       contaId: contaDaForma(t.formaId),
-    });
+    };
+    setBaixa(b);
+    setBaixa(await sugerirEncargos(b, b.data));
   }
   async function abrirHistorico(t: Titulo) {
     setBaixa(null);
@@ -155,7 +188,9 @@ export function ContasReceberPage() {
 
   const pode = dados?.pode;
   const r = dados?.resumo;
-  const abatido = baixa ? Math.round((baixa.valor - baixa.juros + baixa.desconto) * 100) / 100 : 0;
+  const abatido = baixa
+    ? Math.round((baixa.valor - baixa.juros - baixa.multa + baixa.desconto) * 100) / 100
+    : 0;
 
   return (
     <div className="space-y-4">
@@ -428,7 +463,11 @@ export function ContasReceberPage() {
               <TextInput
                 type="date"
                 value={baixa.data}
-                onChange={(e) => setBaixa({ ...baixa, data: e.target.value })}
+                onChange={(e) => {
+                  const data = e.target.value;
+                  setBaixa({ ...baixa, data });
+                  if (data) void sugerirEncargos(baixa, data).then(setBaixa);
+                }}
               />
             </Field>
             <Field label="Valor recebido">
@@ -437,18 +476,42 @@ export function ContasReceberPage() {
                 onChange={(e) => setBaixa({ ...baixa, valor: Number(e.target.value) })}
               />
             </Field>
-            <Field label="Juros / multa">
+            <Field label="Multa">
               <CampoMoeda
+                aria-label="Multa"
+                value={baixa.multa}
+                onChange={(e) => setBaixa(recalcular({ ...baixa, multa: Number(e.target.value) }))}
+              />
+            </Field>
+            <Field label="Juros">
+              <CampoMoeda
+                aria-label="Juros"
                 value={baixa.juros}
-                onChange={(e) => setBaixa({ ...baixa, juros: Number(e.target.value) })}
+                onChange={(e) => setBaixa(recalcular({ ...baixa, juros: Number(e.target.value) }))}
               />
             </Field>
             <Field label="Desconto">
               <CampoMoeda
+                aria-label="Desconto"
                 value={baixa.desconto}
-                onChange={(e) => setBaixa({ ...baixa, desconto: Number(e.target.value) })}
+                onChange={(e) => setBaixa(recalcular({ ...baixa, desconto: Number(e.target.value) }))}
               />
             </Field>
+            {baixa.desconto > 0 ? (
+              <Field label="Motivo do desconto">
+                <TextInput
+                  aria-label="Motivo do desconto"
+                  value={baixa.motivoDesconto}
+                  maxLength={200}
+                  onChange={(e) => setBaixa({ ...baixa, motivoDesconto: e.target.value })}
+                />
+              </Field>
+            ) : null}
+            {baixa.calculo ? (
+              <p className="text-xs text-muted sm:col-span-2 lg:col-span-3" aria-label="Cálculo do atraso">
+                {baixa.calculo}. Valores sugeridos: confira antes de confirmar.
+              </p>
+            ) : null}
             <Field label="Forma de pagamento">
               <SelectInput
                 aria-label="Forma da baixa"
@@ -647,8 +710,11 @@ export function ContasReceberPage() {
                   <td className="py-1.5 pr-3">{b.forma || "—"}</td>
                   <td className="py-1.5 pr-3 text-right">{brl(b.valor)}</td>
                   <td className="py-1.5 pr-3 text-xs text-muted">
+                    {b.multa ? `multa ${brl(b.multa)} ` : ""}
                     {b.juros ? `juros ${brl(b.juros)} ` : ""}
-                    {b.desconto ? `desc. ${brl(b.desconto)}` : ""}
+                    {b.desconto
+                      ? `desc. ${brl(b.desconto)}${b.motivoDesconto ? ` (${b.motivoDesconto})` : ""}`
+                      : ""}
                   </td>
                   <td className="py-1.5 pr-3">
                     {b.usuario}
