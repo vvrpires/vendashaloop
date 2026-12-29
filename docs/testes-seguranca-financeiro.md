@@ -163,3 +163,17 @@ Testado contra um servidor que imita a API da Cora (stage) com mTLS: sem o certi
 | Mesmo aviso repetido (sem corpo ou com JSON) | "repetido": nenhuma baixa nem movimento a mais |
 | O aviso da Cora pode vir sem corpo | o id vem do cabeçalho `webhook-resource-id`; status, valor e data sempre vêm da consulta na API, nunca do aviso |
 | Log do servidor | 0 ocorrências do Client ID e do token da Cora |
+
+## rev.76 — Quem confirma o recebimento
+
+Regra: o vendedor só salva a venda como paga em forma **recebida no balcão** (Dinheiro, Cartão de Crédito/Débito na maquininha; configurável em Contas e Caixas › Formas de pagamento). Essa baixa fica **a conferir** até o Financeiro conferir. Pix, boleto e transferência só ficam pagos pelo aviso do banco ou pela baixa do Financeiro.
+
+| Teste | Resultado |
+|---|---|
+| Vendedor (vend4), venda em PIX: opção "Pago" na tela | desabilitada, com o aviso "Pix, boleto e transferência ficam pagos pelo aviso do banco ou pelo Financeiro" |
+| Forçar "Pago" em PIX pela tela e pela API | recusado no servidor: "Venda em PIX não pode ser salva como paga pelo vendedor…" |
+| Editar venda PIX já salva e reenviar com "pago" pela API | status de pagamento continua "aberto" (antes da rev.76 o campo podia ficar "pago" sem baixa; agora vem sempre dos títulos) |
+| Vendedor, venda em Dinheiro como paga | salva; baixa no Caixa físico marcada "a conferir" |
+| Conferência de caixa (admin/Financeiro) | lista por data, forma, conta e vendedor, com totais; "Marcar como conferido" grava data e quem conferiu |
+| Reenviar a mesma conferência | nada muda (só confere o que ainda está a conferir) |
+| Vendedor chama `listConferencia` e `conferirBaixas` pela API | **403** |

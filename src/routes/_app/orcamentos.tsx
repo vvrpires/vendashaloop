@@ -159,6 +159,8 @@ export function OrcamentosPage() {
   const salvo = draft ? rows.find((r) => r.id === draft.id) : null;
   const vendaSalva = salvo?.status === "venda" && draft?.status === "venda";
   const vendaComTitulos = vendaSalva && Number(salvo?.valorPago) > 0;
+  // rev.76: só forma recebida no balcão (dinheiro, cartão na maquininha) pode ser salva como paga pelo vendedor
+  const balcao = Boolean(formas.find((f) => f.nome === draft?.pagamento)?.recebeNoBalcao);
   // rev.73: boleto ganha prazo de 10, 15 ou 20 dias
   const boletoSelecionado =
     String(draft?.pagamento ?? "")
@@ -759,6 +761,10 @@ export function OrcamentosPage() {
                     setDraft({
                       ...draft,
                       pagamento: e.target.value,
+                      // rev.76: trocou para forma que não é de balcão: volta para "Em aberto"
+                      ...(formas.find((f) => f.nome === e.target.value)?.recebeNoBalcao
+                        ? {}
+                        : { pagStatus: "aberto", valorPago: 0 }),
                     })
                   }
                 >
@@ -853,9 +859,18 @@ export function OrcamentosPage() {
                       }
                     >
                       <option value="aberto">Em aberto</option>
-                      <option value="parcial">Parcial</option>
-                      <option value="pago">Pago</option>
+                      <option value="parcial" disabled={!balcao}>
+                        Parcial
+                      </option>
+                      <option value="pago" disabled={!balcao}>
+                        Pago
+                      </option>
                     </SelectInput>
+                    <span className="mt-1 block text-xs text-muted">
+                      {balcao
+                        ? "Recebido no balcão: fica a conferir pelo Financeiro."
+                        : "Pix, boleto e transferência ficam pagos pelo aviso do banco ou pelo Financeiro."}
+                    </span>
                   </Field>
                   {draft.pagStatus === "parcial" ? (
                     <Field label="Valor pago">

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { CampoMoeda } from "@/components/campo-moeda";
+import { ConferenciaCaixa } from "@/components/conferencia-caixa";
 import { Button, Card, Field, SelectInput, TextInput } from "@/components/ui";
 import { comCarregando } from "@/lib/carregando";
 import { caixaAlta } from "@/lib/mascaras";
@@ -83,6 +84,7 @@ export function ContasReceberPage() {
   const [integracoes, setIntegracoes] = useState<Awaited<ReturnType<typeof opcoesIntegracao>>>([]);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
+  const [conferencia, setConferencia] = useState(false);
 
   async function carregar(f = filtro) {
     try {
@@ -160,29 +162,38 @@ export function ContasReceberPage() {
             Títulos das vendas confirmadas (à vista ou parcelados) e recebimentos lançados à mão.
           </p>
         </div>
-        {pode?.criar ? (
-          <Button
-            type="button"
-            onClick={() => {
-              setBaixa(null);
-              setHistorico(null);
-              setNovo({
-                id: 0,
-                clienteId: "",
-                descricao: "",
-                categoriaId: String(op?.categorias.find((c) => c.nome === "OUTRAS RECEITAS")?.id ?? ""),
-                formaId: "",
-                vencimento: dados?.hoje ?? "",
-                valor: 0,
-                parcelas: 1,
-                origem: "manual",
-              });
-            }}
-          >
-            Novo recebimento
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          {pode?.baixar ? (
+            <Button type="button" variant="quiet" onClick={() => setConferencia(!conferencia)}>
+              {conferencia ? "Fechar conferência" : "Conferência de caixa"}
+            </Button>
+          ) : null}
+          {pode?.criar ? (
+            <Button
+              type="button"
+              onClick={() => {
+                setBaixa(null);
+                setHistorico(null);
+                setNovo({
+                  id: 0,
+                  clienteId: "",
+                  descricao: "",
+                  categoriaId: String(op?.categorias.find((c) => c.nome === "OUTRAS RECEITAS")?.id ?? ""),
+                  formaId: "",
+                  vencimento: dados?.hoje ?? "",
+                  valor: 0,
+                  parcelas: 1,
+                  origem: "manual",
+                });
+              }}
+            >
+              Novo recebimento
+            </Button>
+          ) : null}
+        </div>
       </div>
+
+      {conferencia && pode?.baixar ? <ConferenciaCaixa onMudou={() => void carregar()} /> : null}
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
@@ -626,7 +637,14 @@ export function ContasReceberPage() {
                     {b.juros ? `juros ${brl(b.juros)} ` : ""}
                     {b.desconto ? `desc. ${brl(b.desconto)}` : ""}
                   </td>
-                  <td className="py-1.5 pr-3">{b.usuario}</td>
+                  <td className="py-1.5 pr-3">
+                    {b.usuario}
+                    {b.aConferir ? (
+                      <span className="ml-1 rounded bg-[#f5a6231f] px-1 text-xs text-[#c47f00]">
+                        a conferir
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="py-1.5 text-right">
                     {pode?.estornar && !b.estornada ? (
                       <Button

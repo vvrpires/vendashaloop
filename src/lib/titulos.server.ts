@@ -28,7 +28,7 @@ async function formaPorNome(sql, nome) {
   if (!nome) return null;
   return (
     (
-      await sql`select id, conta_id from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
+      await sql`select id, conta_id, recebe_no_balcao from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
     )[0] ?? null
   );
 }
@@ -101,7 +101,11 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
         String(t.vencimento).slice(0, 10) === desejado[i].vencimento &&
         (t.forma_pagamento_id ?? null) === (forma?.id ?? null),
     );
-  if (igual) return;
+  if (igual) {
+    // rev.76: o status de pagamento da venda vem sempre dos títulos (nunca do que a tela mandou)
+    await sincronizarPagamentoOrc(sql, orc.id);
+    return;
+  }
   // venda anterior ao Financeiro já quitada: o título antigo fica como está
   if (atuais.some((t) => t.origem === "migracao" && Number(t.valor_recebido) > 0)) return;
   if (recebidos.length) {
@@ -148,8 +152,17 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
     `;
     criados.push(r[0]);
   }
-  // venda nova já paga (ex.: dinheiro no balcão): baixa automática
-  if (primeiraVez && (orc.pagStatus === "pago" || orc.pagStatus === "parcial")) {
+  // venda nova já paga no balcão (dinheiro, cartão na maquininha): baixa automática "a conferir".
+  // rev.76: Pix, boleto e transferência só ficam pagos pelo aviso do banco ou pela baixa do Financeiro.
+  const marcouPago = orc.pagStatus === "pago" || orc.pagStatus === "parcial";
+  if (primeiraVez && marcouPago && !forma?.recebe_no_balcao) {
+    const { quem, tem } = await import("@/lib/acesso.server");
+    if (!tem(await quem(usuarioId), "contas_receber_baixar"))
+      throw new Error(
+        `Venda em ${orc.pagamento || "forma sem cadastro"} não pode ser salva como paga pelo vendedor: o pagamento é confirmado pelo aviso do banco ou pelo Financeiro. Salve como "Em aberto".`,
+      );
+  }
+  if (primeiraVez && marcouPago) {
     let resta = centavos(orc.pagStatus === "pago" ? total : Math.min(total, Number(orc.valorPago) || 0));
     const contaId = forma?.conta_id ?? (await contaPadrao(sql));
     if (contaId && resta > 0)

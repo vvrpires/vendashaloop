@@ -291,7 +291,7 @@ export const listFormasPagamento = createServerFn({ method: "GET" })
     const sql = await getSql();
     await (await import("@/lib/acesso.server")).quem(context.userId);
     const rows = await sql`
-      select f.id, f.nome, f.conta_id, f.ativo, f.ordem, coalesce(c.nome, '') as conta
+      select f.id, f.nome, f.conta_id, f.ativo, f.ordem, f.recebe_no_balcao, coalesce(c.nome, '') as conta
       from cd_formas_pagamento f left join cd_contas_bancarias c on c.id = f.conta_id
       order by f.ordem, f.nome
     `;
@@ -301,6 +301,7 @@ export const listFormasPagamento = createServerFn({ method: "GET" })
       contaId: f.conta_id ? Number(f.conta_id) : null,
       conta: String(f.conta ?? ""),
       ativo: Boolean(f.ativo),
+      recebeNoBalcao: Boolean(f.recebe_no_balcao),
     }));
   });
 
@@ -314,6 +315,7 @@ export const saveFormasPagamento = createServerFn({ method: "POST" })
         id: Number(f.id) || 0,
         contaId: f.contaId ? Number(f.contaId) : null,
         ativo: f.ativo !== false,
+        recebeNoBalcao: f.recebeNoBalcao === true,
       })),
       nova,
     };
@@ -326,7 +328,8 @@ export const saveFormasPagamento = createServerFn({ method: "POST" })
           const c = (await sql`select ativo from cd_contas_bancarias where id = ${f.contaId}`)[0];
           if (!c?.ativo) throw new Error("Escolha uma conta ativa para cada forma de pagamento.");
         }
-        await sql`update cd_formas_pagamento set conta_id = ${f.contaId}, ativo = ${f.ativo} where id = ${f.id}`;
+        await sql`update cd_formas_pagamento set conta_id = ${f.contaId}, ativo = ${f.ativo},
+                    recebe_no_balcao = ${f.recebeNoBalcao} where id = ${f.id}`;
       }
       if (data.nova) {
         const igual =
@@ -667,7 +670,72 @@ export const listBaixas = createServerFn({ method: "GET" })
       usuario: String(b.usuario),
       origem: String(b.origem),
       estornada: Boolean(b.estornada_em),
+      aConferir: b.origem === "venda" && !b.conferida_em && !b.estornada_em,
     }));
+  });
+
+// rev.76: conferência do que o vendedor recebeu no balcão (dinheiro, cartão na maquininha)
+export const listConferencia = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => ({
+    situacao: input?.situacao === "conferidas" ? "conferidas" : "a_conferir",
+    de: dataValida(input?.de) ? String(input.de) : "",
+    ate: dataValida(input?.ate) ? String(input.ate) : "",
+  }))
+  .handler(async ({ context, data }) => {
+    await acesso(context.userId, "contas_receber_baixar");
+    const sql = await getSql();
+    const conferidas = data.situacao === "conferidas";
+    const rows = await sql`
+      select b.id, b.data::text as dia, b.valor, b.conferida_em, coalesce(cu.name, b.conferida_por) as conferente,
+             coalesce(f.nome, '') as forma, c.nome as conta, coalesce(u.name, '') as vendedor,
+             r.descricao, r.cliente_nome, r.parcela, r.total_parcelas
+      from cd_baixas_financeiras b
+      join cd_contas_receber r on r.id = b.receber_id
+      join cd_contas_bancarias c on c.id = b.conta_id
+      left join cd_formas_pagamento f on f.id = b.forma_pagamento_id
+      left join cd_usuarios u on u.user_id::text = b.usuario_id
+      left join cd_usuarios cu on cu.user_id::text = b.conferida_por
+      where b.origem = 'venda' and b.estornada_em is null
+        and (b.conferida_em is not null) = ${conferidas}
+        and (${data.de} = '' or b.data >= ${data.de || null}::date)
+        and (${data.ate} = '' or b.data <= ${data.ate || null}::date)
+      order by b.data desc, b.id desc
+      limit 500
+    `;
+    return rows.map((b) => ({
+      id: Number(b.id),
+      data: String(b.dia),
+      valor: Number(b.valor),
+      forma: String(b.forma),
+      conta: String(b.conta),
+      vendedor: String(b.vendedor),
+      descricao: String(b.descricao),
+      cliente: String(b.cliente_nome ?? ""),
+      parcela: `${b.parcela}/${b.total_parcelas}`,
+      conferidaEm: b.conferida_em ? new Date(b.conferida_em).toISOString() : "",
+      conferente: String(b.conferente ?? ""),
+    }));
+  });
+
+export const conferirBaixas = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({
+    ids: (Array.isArray(input?.ids) ? input.ids : [])
+      .slice(0, 500)
+      .map((x) => Number(x))
+      .filter((x) => Number.isInteger(x) && x > 0),
+  }))
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber_baixar");
+    if (!data.ids.length) throw new Error("Marque ao menos um recebimento.");
+    const sql = await getSql();
+    const r = await sql`
+      update cd_baixas_financeiras set conferida_em = now(), conferida_por = ${who.userId}
+      where id = any(${data.ids}::int[]) and origem = 'venda' and conferida_em is null and estornada_em is null
+      returning id
+    `;
+    return { conferidas: r.length };
   });
 
 export const estornarBaixaReceber = createServerFn({ method: "POST" })

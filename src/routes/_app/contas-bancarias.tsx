@@ -513,11 +513,18 @@ export function ContasBancariasPage() {
             Conta que recebe ou paga por padrão em cada forma de pagamento (ex.: Dinheiro → Caixa físico, PIX
             → conta PJ). Na baixa do título dá para trocar.
           </p>
+          <p className="mb-3 text-sm text-muted">
+            <b>Recebida no balcão</b>: o vendedor pode salvar a venda como paga (dinheiro, cartão na
+            maquininha) e o recebimento fica "a conferir" em Contas a Receber › Conferência de caixa. Nas
+            outras formas (Pix, boleto, transferência) a venda só fica paga pelo aviso do banco ou pela baixa
+            do Financeiro.
+          </p>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line text-left text-muted">
                 <th className="py-2 pr-3">Forma de pagamento</th>
                 <th className="py-2 pr-3">Conta padrão</th>
+                <th className="py-2 pr-3">Recebida no balcão</th>
                 <th className="py-2 pr-3">Ativa</th>
               </tr>
             </thead>
@@ -542,6 +549,18 @@ export function ContasBancariasPage() {
                         </option>
                       ))}
                     </SelectInput>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`${f.nome} recebida no balcão`}
+                      checked={f.recebeNoBalcao}
+                      onChange={(e) => {
+                        const lista = [...formas];
+                        lista[i] = { ...f, recebeNoBalcao: e.target.checked };
+                        setFormas(lista);
+                      }}
+                    />
                   </td>
                   <td className="py-2 pr-3">
                     <input
