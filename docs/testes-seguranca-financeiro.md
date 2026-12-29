@@ -195,3 +195,23 @@ Cada forma de pagamento diz se parcela (Só à vista / Parcela / Parcela só p/ 
 | Cancelar venda | cobranças em aberto ficam "cancelada" no sistema (aviso de pagamento posterior não dá baixa) |
 | Outro vendedor chama `pagamentoVenda`/`solicitarPagamento` da venda | recusado: "Esse orçamento é de outro usuário." |
 | Valor, cliente e parcelas da cobrança | sempre lidos dos títulos no servidor; a tela só manda o número da venda |
+
+## rev.78 — InfinitePay (Link de Pagamento: Pix ou cartão em até 12x)
+
+Testado contra um servidor que imita a API do Checkout Integrado (`POST /links`, `POST /payment_check`). A InfinitePay não tem ambiente de teste: o teste real é um link de R$ 1,00.
+
+| Teste | Resultado |
+|---|---|
+| Testar Conexão com o checkout desligado na conta | mensagem: "O Checkout Integrado está desligado na InfinitePay. Ligue \"Habilitar checkout integrado\"…" |
+| Testar Conexão com a InfiniteTag certa (`$` é removido) | ok; ativar só depois do teste |
+| Chave de API (opcional) | vai no header `X-Api-Key`; aparece mascarada (`****este`); 0 ocorrências no log do servidor |
+| Venda em "Link de Pagamento" (vendedor) | link criado na confirmação; quadro mostra o link, QR Code do link, Copiar e Abrir |
+| Cartão de Crédito configurado como "Gerar link" | parcelas da venda bloqueadas ("o cliente parcela no cartão no link"); 1 título só |
+| Valor e descrição do link | lidos do título no servidor (`price` em centavos); `order_nsu` único por link |
+| Aviso com pedido que não é nosso | ignorado sem consultar a InfinitePay |
+| Aviso falso (transação/slug que não pagou) | `payment_check` devolve não pago: nenhuma baixa |
+| Aviso real (após pagamento) | conferido no `payment_check`: baixa de R$ 50,00 na conta ligada; venda paga; nota **Liberada** |
+| Aviso repetido | "repetido", sem baixa a mais |
+| Aviso quando nenhuma conta está ligada à integração | **503** e nada gravado (o banco reenvia); depois de ligar a conta, o reenvio dá baixa |
+| Webhook com token errado | **401** |
+| Regressão Inter (Pix) e Cora (boleto) | aviso, baixa e repetido como antes |

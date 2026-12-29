@@ -140,16 +140,18 @@ export function IntegracoesBancariasPage() {
                 onChange={(e) => setForm({ ...form, nome: caixaAlta(e.target.value) })}
               />
             </Field>
-            <Field label="Ambiente">
-              <SelectInput
-                aria-label="Ambiente"
-                value={form.ambiente}
-                onChange={(e) => setForm({ ...form, ambiente: e.target.value })}
-              >
-                <option value="homologacao">Homologação (Sandbox)</option>
-                <option value="producao">Produção</option>
-              </SelectInput>
-            </Field>
+            {form.provedor === "infinitepay" ? null : (
+              <Field label="Ambiente">
+                <SelectInput
+                  aria-label="Ambiente"
+                  value={form.ambiente}
+                  onChange={(e) => setForm({ ...form, ambiente: e.target.value })}
+                >
+                  <option value="homologacao">Homologação (Sandbox)</option>
+                  <option value="producao">Produção</option>
+                </SelectInput>
+              </Field>
+            )}
             {prov ? <p className="text-sm text-muted sm:col-span-3">{prov.descricao}</p> : null}
             {prov?.campos.map((c) => (
               <Field key={c.id} label={`${c.label}${c.obrigatorio ? "" : " (opcional)"}`}>
@@ -221,7 +223,12 @@ export function IntegracoesBancariasPage() {
                 </span>
               </p>
               <p>
-                {i.provedorNome} · {i.ambiente === "producao" ? "Produção" : "Homologação (Sandbox)"}
+                {i.provedorNome} ·{" "}
+                {i.provedor === "infinitepay"
+                  ? "Produção (a InfinitePay não tem ambiente de teste)"
+                  : i.ambiente === "producao"
+                    ? "Produção"
+                    : "Homologação (Sandbox)"}
                 {i.contas ? ` · contas: ${i.contas}` : ""}
               </p>
               <p className="text-xs text-muted">
@@ -242,6 +249,13 @@ export function IntegracoesBancariasPage() {
               {provedorPorId(i.provedor)?.recursos.includes("webhook") ? (
                 <p className="mt-1 text-xs">
                   Webhook: <span className="break-all font-mono">{url[i.id] || i.webhookUrl}</span>
+                </p>
+              ) : null}
+              {i.provedor === "infinitepay" ? (
+                <p className="mt-1 text-xs text-muted">
+                  Na InfinitePay o aviso de pagamento vai junto com cada link (não precisa registrar). Precisa
+                  do sistema em HTTPS público; sem isso, o link funciona e a baixa é feita pelo Financeiro.
+                  Gerar token novo faz os links já enviados pararem de avisar.
                 </p>
               ) : null}
             </div>
@@ -330,21 +344,23 @@ export function IntegracoesBancariasPage() {
                       >
                         Novo token
                       </Button>
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        disabled={!dados?.webhook.publico}
-                        title={dados?.webhook.publico ? "" : dados?.webhook.motivo}
-                        onClick={() =>
-                          void executar(
-                            "Registrando no banco...",
-                            () => registrarWebhook({ data: { id: i.id } }),
-                            (r) => r.mensagem,
-                          )
-                        }
-                      >
-                        Registrar webhook no banco
-                      </Button>
+                      {i.provedor === "infinitepay" ? null : (
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          disabled={!dados?.webhook.publico}
+                          title={dados?.webhook.publico ? "" : dados?.webhook.motivo}
+                          onClick={() =>
+                            void executar(
+                              "Registrando no banco...",
+                              () => registrarWebhook({ data: { id: i.id } }),
+                              (r) => r.mensagem,
+                            )
+                          }
+                        >
+                          Registrar webhook no banco
+                        </Button>
+                      )}
                     </>
                   ) : null}
                 </>

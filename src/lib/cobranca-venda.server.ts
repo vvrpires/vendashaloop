@@ -7,7 +7,8 @@
 import QRCode from "qrcode";
 import { provedorPorId } from "@/lib/bancos/provedores";
 
-type Tipo = "pix" | "boleto" | "transferencia" | "nenhuma";
+type Tipo = "pix" | "boleto" | "transferencia" | "link" | "nenhuma";
+const GERAVEL = ["pix", "boleto", "link"];
 
 async function dadosForma(sql, orc) {
   const f = (
@@ -19,7 +20,7 @@ async function dadosForma(sql, orc) {
   return f ?? null;
 }
 
-async function integracaoPara(sql, forma, recurso: "pix" | "boleto") {
+async function integracaoPara(sql, forma, recurso: "pix" | "boleto" | "link") {
   const ativas =
     await sql`select id, nome, provedor, ambiente, ativo from cd_integracoes_bancarias where ativo`;
   const serve = (i) => provedorPorId(i.provedor)?.recursos.includes(recurso);
@@ -43,7 +44,7 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
     from cd_contas_receber r where r.orcamento_id = ${orc.id} and r.status <> 'cancelado' order by r.parcela`;
   const cobr = titulos.length
     ? await sql`
-      select distinct on (b.receber_id) b.receber_id, b.tipo, b.situacao, b.linha_digitavel, b.pix_copia_cola,
+      select distinct on (b.receber_id) b.receber_id, b.tipo, b.situacao, b.linha_digitavel, b.pix_copia_cola, b.link_url,
              b.vencimento::text as venc, i.nome as integracao
       from cd_cobrancas_bancarias b join cd_integracoes_bancarias i on i.id = b.integracao_id
       where b.receber_id = any(${titulos.map((t) => Number(t.id))}::int[]) and b.situacao <> 'cancelada'
@@ -53,6 +54,7 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
   for (const t of titulos) {
     const c = cobr.find((x) => Number(x.receber_id) === Number(t.id));
     const pix = String(c?.pix_copia_cola ?? "");
+    const link = String(c?.link_url ?? "");
     lista.push({
       id: Number(t.id),
       parcela: Number(t.parcela),
@@ -68,12 +70,14 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
             integracao: String(c.integracao),
             linhaDigitavel: String(c.linha_digitavel ?? ""),
             pixCopiaECola: pix,
-            qr: pix ? await QRCode.toDataURL(pix, { margin: 1, width: 220 }) : "",
+            linkUrl: link,
+            // Pix: o QR é o próprio Pix; link: o QR abre a página de pagamento na câmera do celular
+            qr: pix || link ? await QRCode.toDataURL(pix || link, { margin: 1, width: 220 }) : "",
           }
         : null,
     });
   }
-  const integ = tipo === "pix" || tipo === "boleto" ? await integracaoPara(sql, forma, tipo) : null;
+  const integ = GERAVEL.includes(tipo) ? await integracaoPara(sql, forma, tipo as "pix") : null;
   return {
     numero: String(orc.numero),
     forma: String(orc.pagamento ?? ""),
@@ -91,8 +95,8 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
     titulos: lista,
     pendentes: lista.filter((t) => ["aberto", "parcial"].includes(t.status) && !t.cobranca).length,
     aviso:
-      (tipo === "pix" || tipo === "boleto") && !integ
-        ? `Nenhuma integração bancária ativa para ${tipo === "pix" ? "Pix" : "boleto"}. Ligue a conta da forma ${orc.pagamento} a uma integração em Contas e Caixas.`
+      GERAVEL.includes(tipo) && !integ
+        ? `Nenhuma integração bancária ativa para ${tipo === "pix" ? "Pix" : tipo === "link" ? "link de pagamento" : "boleto"}. Ligue a conta da forma ${orc.pagamento} a uma integração em Contas e Caixas.`
         : "",
   };
 }
@@ -106,8 +110,8 @@ export async function solicitarPagamentoVenda(sql, orcamentoId, userId) {
   const tipo: Tipo = (forma?.cobranca as Tipo) || "nenhuma";
   const falhas = [];
   let gerados = 0;
-  if (tipo === "pix" || tipo === "boleto") {
-    const integ = await integracaoPara(sql, forma, tipo);
+  if (GERAVEL.includes(tipo)) {
+    const integ = await integracaoPara(sql, forma, tipo as "pix");
     if (integ) {
       const { cobrarTitulo } = await import("@/lib/integracoes.functions");
       const titulos = await sql`

@@ -20,6 +20,7 @@ export type CobrancaGerada = {
   externoId: string;
   linhaDigitavel?: string;
   pixCopiaECola?: string;
+  linkUrl?: string; // rev.78: link de pagamento (InfinitePay)
   situacao: string;
 };
 
@@ -29,6 +30,7 @@ export type EventoWebhook = {
   situacao: "pago" | "cancelado" | "outro";
   valor: number;
   data: string; // AAAA-MM-DD
+  extra?: Record<string, string>; // rev.78: dados do aviso que a conferência precisa (InfinitePay)
 };
 
 export type LancamentoExtrato = { id: string; data: string; valor: number; descricao: string };
@@ -44,6 +46,12 @@ export interface AdaptadorBancario {
     c: Credenciais,
     ambiente: Ambiente,
     dados: { valor: number; descricao: string; pagador: Pagador; seuNumero?: string },
+  ): Promise<CobrancaGerada>;
+  // rev.78: link de pagamento em que o cliente escolhe Pix ou cartão (InfinitePay)
+  gerarLink?(
+    c: Credenciais,
+    ambiente: Ambiente,
+    dados: { valor: number; descricao: string; pagador: Pagador; seuNumero: string; webhookUrl?: string },
   ): Promise<CobrancaGerada>;
   consultarExtrato?(
     c: Credenciais,
@@ -62,6 +70,8 @@ export interface AdaptadorBancario {
     c: Credenciais,
     ambiente: Ambiente,
     externoId: string,
+    evento?: EventoWebhook,
+    esperado?: number,
   ): Promise<{
     situacao: "pago" | "cancelado" | "outro";
     valor: number;

@@ -28,7 +28,7 @@ async function formaPorNome(sql, nome) {
   if (!nome) return null;
   return (
     (
-      await sql`select id, conta_id, recebe_no_balcao, parcelamento from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
+      await sql`select id, conta_id, recebe_no_balcao, parcelamento, cobranca from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
     )[0] ?? null
   );
 }
@@ -91,7 +91,9 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
   const forma0 = await formaPorNome(sql, orc.pagamento);
   // rev.73: boleto com prazo (10/15/20 dias) = parcela única vencendo na data da venda + o prazo
   const prazo = Number(orc.prazoDias) || 0;
-  const n = prazo ? 1 : Math.min(24, Math.max(1, Number(orc.parcelas) || 1));
+  // rev.78: link de pagamento = um título só (o cliente parcela no cartão e a operadora paga a venda inteira)
+  const viaLink = forma0?.cobranca === "link";
+  const n = prazo || viaLink ? 1 : Math.min(24, Math.max(1, Number(orc.parcelas) || 1));
   const primeiro = prazo
     ? new Date(Date.parse(`${orc.data}T12:00:00Z`) + prazo * 864e5).toISOString().slice(0, 10)
     : orc.primeiroVencimento || (n > 1 ? somarMeses(orc.data, 1) : orc.data);

@@ -585,6 +585,7 @@ export function ContasBancariasPage() {
                       <option value="nenhuma">Nada a gerar</option>
                       <option value="pix">Gerar Pix (QR Code)</option>
                       <option value="boleto">Gerar boleto(s)</option>
+                      <option value="link">Gerar link de pagamento (Pix ou cartão)</option>
                       <option value="transferencia">Mostrar dados da conta</option>
                     </SelectInput>
                   </td>

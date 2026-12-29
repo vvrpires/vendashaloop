@@ -101,7 +101,11 @@ export function ContasReceberPage() {
     opcoesIntegracao()
       .then((l) =>
         setIntegracoes(
-          l.filter((i) => i.ativo && (i.recursos.includes("boleto") || i.recursos.includes("pix"))),
+          l.filter(
+            (i) =>
+              i.ativo &&
+              (i.recursos.includes("boleto") || i.recursos.includes("pix") || i.recursos.includes("link")),
+          ),
         ),
       )
       .catch(() => setIntegracoes([]));
@@ -530,6 +534,7 @@ export function ContasReceberPage() {
               >
                 <option value="boleto">Boleto com Pix</option>
                 <option value="pix">Pix imediato</option>
+                <option value="link">Link de pagamento (Pix ou cartão)</option>
               </SelectInput>
             </Field>
             <Button
@@ -589,8 +594,8 @@ export function ContasReceberPage() {
               {cobrar.lista.map((c) => (
                 <li key={c.id} className="py-2">
                   <p>
-                    {c.tipo === "boleto" ? "Boleto com Pix" : "Pix"} · {c.integracao} · {brl(c.valor)} ·{" "}
-                    <span className="font-semibold">{c.situacao}</span> ·{" "}
+                    {c.tipo === "boleto" ? "Boleto com Pix" : c.tipo === "link" ? "Link de pagamento" : "Pix"}{" "}
+                    · {c.integracao} · {brl(c.valor)} · <span className="font-semibold">{c.situacao}</span> ·{" "}
                     {new Date(c.em).toLocaleString("pt-BR")}
                   </p>
                   {c.linhaDigitavel ? (
@@ -598,6 +603,14 @@ export function ContasReceberPage() {
                   ) : null}
                   {c.pixCopiaECola ? (
                     <p className="break-all font-mono text-xs">Pix copia e cola: {c.pixCopiaECola}</p>
+                  ) : null}
+                  {c.linkUrl ? (
+                    <p className="break-all font-mono text-xs">
+                      Link:{" "}
+                      <a href={c.linkUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                        {c.linkUrl}
+                      </a>
+                    </p>
                   ) : null}
                 </li>
               ))}

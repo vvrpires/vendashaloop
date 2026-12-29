@@ -111,7 +111,7 @@ function lerIntegracao(input) {
     id: Number(row.id) || 0,
     provedor: p.id,
     nome,
-    ambiente: row.ambiente === "producao" ? "producao" : "homologacao",
+    ambiente: row.provedor === "infinitepay" || row.ambiente === "producao" ? "producao" : "homologacao",
     credenciais,
   };
 }
@@ -333,26 +333,45 @@ export async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
       throw new Error(
         "Para boleto, o cliente precisa de CPF/CNPJ e endereço completo (CEP, cidade e UF) no cadastro.",
       );
+  } else if (tipo === "link") {
+    if (!a.gerarLink) throw new Error("Este provedor não gera link de pagamento.");
   } else if (!a.gerarPix) throw new Error("Este provedor não gera Pix.");
   const hojeIso = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const cred = await credenciaisDe(sql, integ.id);
   const descricao =
     t.total_parcelas > 1 ? `${t.descricao} PARCELA ${t.parcela}/${t.total_parcelas}` : String(t.descricao);
+  // rev.78: link de pagamento leva a URL do aviso (com token) quando o sistema está em HTTPS público
+  let webhookUrl = "";
+  if (tipo === "link" && acessoPublico().publico) {
+    const { decifrarTexto } = await import("@/lib/segredos.server");
+    const w = (
+      await sql`select webhook_token_cifrado from cd_integracoes_bancarias where id = ${integ.id}`
+    )[0];
+    if (w?.webhook_token_cifrado) webhookUrl = urlWebhook(integ.id, decifrarTexto(w.webhook_token_cifrado));
+  }
   const gerada =
-    tipo === "boleto"
-      ? await a.gerarBoleto!(cred, integ.ambiente, {
-          seuNumero: `R${t.id}`,
+    tipo === "link"
+      ? await a.gerarLink!(cred, integ.ambiente, {
           valor,
-          vencimento: String(t.venc) < hojeIso ? hojeIso : String(t.venc),
-          pagador,
           descricao,
+          pagador,
+          seuNumero: `R${t.id}`,
+          webhookUrl,
         })
-      : await a.gerarPix!(cred, integ.ambiente, { valor, descricao, pagador, seuNumero: `R${t.id}` });
+      : tipo === "boleto"
+        ? await a.gerarBoleto!(cred, integ.ambiente, {
+            seuNumero: `R${t.id}`,
+            valor,
+            vencimento: String(t.venc) < hojeIso ? hojeIso : String(t.venc),
+            pagador,
+            descricao,
+          })
+        : await a.gerarPix!(cred, integ.ambiente, { valor, descricao, pagador, seuNumero: `R${t.id}` });
   await sql`
     insert into cd_cobrancas_bancarias (integracao_id, receber_id, tipo, externo_id, seu_numero, valor, vencimento,
-      linha_digitavel, pix_copia_cola, usuario_id)
+      linha_digitavel, pix_copia_cola, link_url, usuario_id)
     values (${integ.id}, ${t.id}, ${tipo}, ${gerada.externoId}, ${`R${t.id}`}, ${valor}, ${t.venc},
-            ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${userId})
+            ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${gerada.linkUrl ?? ""}, ${userId})
   `;
   return {
     ...gerada,
@@ -375,7 +394,7 @@ export const gerarCobranca = createServerFn({ method: "POST" })
   .validator((input) => ({
     receberId: Number(input?.receberId) || 0,
     integracaoId: Number(input?.integracaoId) || 0,
-    tipo: input?.tipo === "pix" ? "pix" : "boleto",
+    tipo: input?.tipo === "pix" ? "pix" : input?.tipo === "link" ? "link" : "boleto",
   }))
   .handler(async ({ context, data }) => {
     const who = await acesso(context.userId, "contas_receber_cobrar");
@@ -441,6 +460,7 @@ export const listCobrancas = createServerFn({ method: "GET" })
       situacao: String(b.situacao),
       linhaDigitavel: String(b.linha_digitavel ?? ""),
       pixCopiaECola: String(b.pix_copia_cola ?? ""),
+      linkUrl: String(b.link_url ?? ""),
       em: new Date(b.created_at).toISOString(),
     }));
   });

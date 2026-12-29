@@ -51,7 +51,7 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
         if (!vivo) return;
         setDados(d);
         // confirmação da venda: gera o que falta automaticamente
-        if (gerarAoAbrir && d.pendentes > 0 && (d.tipo === "pix" || d.tipo === "boleto") && d.integracao)
+        if (gerarAoAbrir && d.pendentes > 0 && ["pix", "boleto", "link"].includes(d.tipo) && d.integracao)
           void gerar();
       })
       .catch((err) => setErro(err instanceof Error ? err.message : "Não foi possível carregar o pagamento."));
@@ -79,7 +79,11 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
         </p>
         {geravel ? (
           <Button type="button" onClick={() => void gerar()}>
-            {dados.tipo === "pix" ? "Gerar Pix" : `Gerar boleto${dados.pendentes > 1 ? "s" : ""}`}
+            {dados.tipo === "pix"
+              ? "Gerar Pix"
+              : dados.tipo === "link"
+                ? "Gerar link"
+                : `Gerar boleto${dados.pendentes > 1 ? "s" : ""}`}
           </Button>
         ) : null}
       </div>
@@ -115,7 +119,7 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
                 {t.cobranca.qr ? (
                   <img
                     src={t.cobranca.qr}
-                    alt={`QR Code Pix ${t.parcela}`}
+                    alt={t.cobranca.linkUrl ? `QR Code do link ${t.parcela}` : `QR Code Pix ${t.parcela}`}
                     className="h-40 w-40 rounded bg-white p-1"
                   />
                 ) : null}
@@ -125,6 +129,25 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
                       <p className="text-xs text-muted">Linha digitável do boleto</p>
                       <p className="break-all font-mono text-xs">{t.cobranca.linhaDigitavel}</p>
                       <Copiar texto={t.cobranca.linhaDigitavel} rotulo="Copiar linha digitável" />
+                    </div>
+                  ) : null}
+                  {t.cobranca.linkUrl ? (
+                    <div>
+                      <p className="text-xs text-muted">
+                        Link de pagamento: o cliente escolhe Pix ou cartão de crédito em até 12x
+                      </p>
+                      <p className="break-all font-mono text-xs">{t.cobranca.linkUrl}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <Copiar texto={t.cobranca.linkUrl} rotulo="Copiar link" />
+                        <a
+                          href={t.cobranca.linkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center rounded border border-line px-3 py-1.5 text-sm"
+                        >
+                          Abrir link
+                        </a>
+                      </div>
                     </div>
                   ) : null}
                   {t.cobranca.pixCopiaECola ? (
@@ -138,14 +161,15 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
               </div>
             ) : t.status === "pago" ? (
               <p className="mt-1 text-[#27ae60]">Pagamento confirmado.</p>
-            ) : (dados.tipo === "pix" || dados.tipo === "boleto") && dados.integracao ? (
+            ) : ["pix", "boleto", "link"].includes(dados.tipo) && dados.integracao ? (
               <p className="mt-1 text-muted">Cobrança ainda não gerada.</p>
             ) : null}
           </div>
         ))}
       </div>
       <p className="mt-2 text-xs text-muted">
-        Quando o pagamento for confirmado (pelo banco ou pelo Financeiro), a venda fica paga e a nota (NF-e/NFS-e) é liberada para emissão.
+        Quando o pagamento for confirmado (pelo banco ou pelo Financeiro), a venda fica paga e a nota
+        (NF-e/NFS-e) é liberada para emissão.
       </p>
     </div>
   );

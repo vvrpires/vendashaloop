@@ -14,7 +14,7 @@ export type Provedor = {
   id: string;
   nome: string;
   descricao: string;
-  recursos: ("testar" | "pix" | "boleto" | "extrato" | "webhook")[];
+  recursos: ("testar" | "pix" | "boleto" | "extrato" | "webhook" | "link")[];
   campos: CampoCredencial[];
 };
 
@@ -88,6 +88,29 @@ export const PROVEDORES: Provedor[] = [
         tipo: "arquivo",
         obrigatorio: true,
         aceita: ".key,.pem",
+      },
+    ],
+  },
+  {
+    id: "infinitepay",
+    nome: "InfinitePay (Link de Pagamento)",
+    descricao:
+      'Checkout Integrado da InfinitePay: o sistema cria um link de pagamento por cobrança e o cliente escolhe Pix ou cartão de crédito em até 12x. O aviso de pagamento é conferido na InfinitePay antes da baixa. Ligue "Habilitar checkout integrado" nas Configurações do Checkout. Não há ambiente de teste (teste com um link real a partir de R$ 1,00). Vendas na maquininha não passam por aqui.',
+    recursos: ["testar", "link", "webhook"],
+    campos: [
+      {
+        id: "handle",
+        label: "InfiniteTag",
+        tipo: "texto",
+        obrigatorio: true,
+        ajuda: "Seu nome de usuário na InfinitePay, sem o $ (ex.: minhaloja).",
+      },
+      {
+        id: "apiKey",
+        label: "Chave de API",
+        tipo: "segredo",
+        obrigatorio: false,
+        ajuda: "Começa com inchk_. Opcional: o link funciona só com a InfiniteTag.",
       },
     ],
   },

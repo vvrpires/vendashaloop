@@ -167,8 +167,10 @@ export function OrcamentosPage() {
   // rev.77: parcelas só nas formas que permitem (Cartão de Crédito, Boleto; Transferência só para CNPJ)
   const formaSel = formas.find((f) => f.nome === draft?.pagamento);
   const docEmpresa = String(draft?.clienteDoc ?? "").replace(/\D/g, "").length === 14;
+  const viaLink = formaSel?.cobranca === "link";
   const parcelavel =
-    !formaSel || formaSel.parcelamento === "sim" || (formaSel.parcelamento === "cnpj" && docEmpresa);
+    !viaLink &&
+    (!formaSel || formaSel.parcelamento === "sim" || (formaSel.parcelamento === "cnpj" && docEmpresa));
   // rev.73: boleto ganha prazo de 10, 15 ou 20 dias
   const boletoSelecionado =
     String(draft?.pagamento ?? "")
@@ -786,7 +788,7 @@ export function OrcamentosPage() {
                       ...(() => {
                         const f = formas.find((x) => x.nome === e.target.value);
                         return !f ||
-                          f.parcelamento === "sim" ||
+                          (f.cobranca !== "link" && f.parcelamento === "sim") ||
                           (f.parcelamento === "cnpj" &&
                             String(draft.clienteDoc ?? "").replace(/\D/g, "").length === 14)
                           ? {}
@@ -835,9 +837,11 @@ export function OrcamentosPage() {
                   </SelectInput>
                   {!parcelavel && draft.pagamento ? (
                     <span className="mt-1 block text-xs text-muted">
-                      {formaSel?.parcelamento === "cnpj"
-                        ? `${draft.pagamento} parcelada só para cliente com CNPJ.`
-                        : `${draft.pagamento} é só à vista.`}
+                      {viaLink
+                        ? "Link de pagamento: o cliente escolhe Pix ou parcela no cartão (até 12x) no próprio link."
+                        : formaSel?.parcelamento === "cnpj"
+                          ? `${draft.pagamento} parcelada só para cliente com CNPJ.`
+                          : `${draft.pagamento} é só à vista.`}
                     </span>
                   ) : null}
                 </Field>

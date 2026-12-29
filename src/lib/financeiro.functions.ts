@@ -319,7 +319,9 @@ export const saveFormasPagamento = createServerFn({ method: "POST" })
         ativo: f.ativo !== false,
         recebeNoBalcao: f.recebeNoBalcao === true,
         parcelamento: ["nao", "sim", "cnpj"].includes(f.parcelamento) ? f.parcelamento : "nao",
-        cobranca: ["pix", "boleto", "transferencia", "nenhuma"].includes(f.cobranca) ? f.cobranca : "nenhuma",
+        cobranca: ["pix", "boleto", "transferencia", "link", "nenhuma"].includes(f.cobranca)
+          ? f.cobranca
+          : "nenhuma",
       })),
       nova,
     };
