@@ -136,6 +136,32 @@ function Assistente() {
         </Card>
 
         <div className="min-w-0 space-y-4">
+          {/* rev.82: o resultado da checagem deste passo, com o motivo, no topo do passo */}
+          {dados && atual.itens.length
+            ? atual.itens.map((id) => {
+                const i = dados.itens.find((x) => x.id === id);
+                if (!i) return null;
+                const cor =
+                  i.nivel === "ok"
+                    ? "border-[#27ae60] text-[#27ae60]"
+                    : i.nivel === "erro"
+                      ? "border-danger text-danger"
+                      : "border-[#c47f00] text-[#c47f00]";
+                return (
+                  <div key={id} role="status" className={`rounded border px-3 py-2 text-sm ${cor}`}>
+                    <b>{i.nivel === "ok" ? "Em ordem" : i.nivel === "erro" ? "Pendente" : "Atenção"}:</b>{" "}
+                    {i.detalhe}{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void comCarregando("Conferindo...", atualizar)}
+                    >
+                      Conferir de novo
+                    </button>
+                  </div>
+                );
+              })
+            : null}
           {passo === 1 ? <EmpresaPage /> : null}
           {passo === 2 ? <CertificadosPage /> : null}
           {passo === 3 ? <ContasBancariasPage abaInicial="contas" soAba /> : null}

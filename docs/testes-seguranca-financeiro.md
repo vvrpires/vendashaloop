@@ -265,3 +265,15 @@ Regras: cliente CPF (consumo) multa até 2% (CDC, art. 52, § 1º) e juros combi
 | Boleto Cora (CNPJ) | `fine {rate: 2}` e `interest {rate: 1}` (a Cora aceita até 1% a.m.) |
 | Aviso de pagamento da Cora com R$ 52,50 num boleto de R$ 50 | baixa separada: multa 1,00 (2%) e juros 1,50; título pago |
 | Erro na geração da cobrança | a mensagem diz o que foi tentado (Pix, boleto ou link), o banco e a forma da venda |
+
+## rev.82 — Passo Bancos do assistente com a Cora testada
+
+Causa: a forma "Link de Pagamento" (criada ativa na rev.78) gera link pela InfinitePay; sem InfinitePay, a checagem de Bancos ficava em "Atenção" mesmo com a Cora conectada.
+
+| Teste | Resultado |
+|---|---|
+| Só a Cora ativa, Link de Pagamento ativa | passo 5 mostra no topo: "Atenção: Formas que geram cobrança sem banco ligado à conta: Link de Pagamento. Ligue … ou desative a forma …" |
+| Migration 0045 sem InfinitePay e sem venda em Link de Pagamento | forma desativada |
+| Com venda já feita em Link de Pagamento | forma mantida (não mexe em quem já usa) |
+| Link de Pagamento desativada | passo 5 "Em ordem: CORA PJ" e ✓ na lista |
+| Cada passo do assistente | mostra no topo o resultado da checagem daquele passo, com o motivo e "Conferir de novo" |

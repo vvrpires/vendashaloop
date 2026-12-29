@@ -118,7 +118,7 @@ export async function verificarInstalacao() {
       : falhou.length
         ? `O último teste falhou: ${falhou.join(", ")}.`
         : semBanco.length
-          ? `Formas que geram cobrança sem banco ligado à conta: ${semBanco.join(", ")}.`
+          ? `Formas que geram cobrança sem banco ligado à conta: ${semBanco.join(", ")}. Ligue a conta dessas formas a um banco ativo (Contas e caixas) ou desative a forma (Formas de pagamento).`
           : ativas.map((i) => i.nome).join(", "),
   });
 
