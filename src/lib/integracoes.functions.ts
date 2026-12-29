@@ -299,7 +299,7 @@ export const opcoesIntegracao = createServerFn({ method: "GET" })
   });
 
 // emite uma cobrança (boleto com Pix ou Pix) para um título; usado por "Cobrar" e por "todas as parcelas"
-async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
+export async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
   const { adaptador } = await import("@/lib/bancos/index.server");
   const a = adaptador(integ.provedor);
   const t = (

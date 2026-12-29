@@ -291,7 +291,7 @@ export const listFormasPagamento = createServerFn({ method: "GET" })
     const sql = await getSql();
     await (await import("@/lib/acesso.server")).quem(context.userId);
     const rows = await sql`
-      select f.id, f.nome, f.conta_id, f.ativo, f.ordem, f.recebe_no_balcao, coalesce(c.nome, '') as conta
+      select f.id, f.nome, f.conta_id, f.ativo, f.ordem, f.recebe_no_balcao, f.parcelamento, f.cobranca, coalesce(c.nome, '') as conta
       from cd_formas_pagamento f left join cd_contas_bancarias c on c.id = f.conta_id
       order by f.ordem, f.nome
     `;
@@ -302,6 +302,8 @@ export const listFormasPagamento = createServerFn({ method: "GET" })
       conta: String(f.conta ?? ""),
       ativo: Boolean(f.ativo),
       recebeNoBalcao: Boolean(f.recebe_no_balcao),
+      parcelamento: String(f.parcelamento ?? "nao"),
+      cobranca: String(f.cobranca ?? "nenhuma"),
     }));
   });
 
@@ -316,6 +318,8 @@ export const saveFormasPagamento = createServerFn({ method: "POST" })
         contaId: f.contaId ? Number(f.contaId) : null,
         ativo: f.ativo !== false,
         recebeNoBalcao: f.recebeNoBalcao === true,
+        parcelamento: ["nao", "sim", "cnpj"].includes(f.parcelamento) ? f.parcelamento : "nao",
+        cobranca: ["pix", "boleto", "transferencia", "nenhuma"].includes(f.cobranca) ? f.cobranca : "nenhuma",
       })),
       nova,
     };
@@ -329,7 +333,8 @@ export const saveFormasPagamento = createServerFn({ method: "POST" })
           if (!c?.ativo) throw new Error("Escolha uma conta ativa para cada forma de pagamento.");
         }
         await sql`update cd_formas_pagamento set conta_id = ${f.contaId}, ativo = ${f.ativo},
-                    recebe_no_balcao = ${f.recebeNoBalcao} where id = ${f.id}`;
+                    recebe_no_balcao = ${f.recebeNoBalcao}, parcelamento = ${f.parcelamento},
+                    cobranca = ${f.cobranca} where id = ${f.id}`;
       }
       if (data.nova) {
         const igual =

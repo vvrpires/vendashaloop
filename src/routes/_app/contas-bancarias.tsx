@@ -519,11 +519,18 @@ export function ContasBancariasPage() {
             outras formas (Pix, boleto, transferência) a venda só fica paga pelo aviso do banco ou pela baixa
             do Financeiro.
           </p>
+          <p className="mb-3 text-sm text-muted">
+            <b>Ao confirmar a venda</b>: o sistema gera a cobrança no banco ligado à conta da forma (Pix com
+            QR Code, um boleto por parcela) ou mostra os dados da conta para transferência.{" "}
+            <b>Parcelamento</b>: quais formas aceitam parcelas no orçamento.
+          </p>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line text-left text-muted">
                 <th className="py-2 pr-3">Forma de pagamento</th>
                 <th className="py-2 pr-3">Conta padrão</th>
+                <th className="py-2 pr-3">Parcelamento</th>
+                <th className="py-2 pr-3">Ao confirmar a venda</th>
                 <th className="py-2 pr-3">Recebida no balcão</th>
                 <th className="py-2 pr-3">Ativa</th>
               </tr>
@@ -548,6 +555,37 @@ export function ContasBancariasPage() {
                           {c.nome}
                         </option>
                       ))}
+                    </SelectInput>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <SelectInput
+                      aria-label={`Parcelamento de ${f.nome}`}
+                      value={f.parcelamento}
+                      onChange={(e) => {
+                        const lista = [...formas];
+                        lista[i] = { ...f, parcelamento: e.target.value };
+                        setFormas(lista);
+                      }}
+                    >
+                      <option value="nao">Só à vista</option>
+                      <option value="sim">Parcela</option>
+                      <option value="cnpj">Parcela só p/ empresa (CNPJ)</option>
+                    </SelectInput>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <SelectInput
+                      aria-label={`Cobrança de ${f.nome}`}
+                      value={f.cobranca}
+                      onChange={(e) => {
+                        const lista = [...formas];
+                        lista[i] = { ...f, cobranca: e.target.value };
+                        setFormas(lista);
+                      }}
+                    >
+                      <option value="nenhuma">Nada a gerar</option>
+                      <option value="pix">Gerar Pix (QR Code)</option>
+                      <option value="boleto">Gerar boleto(s)</option>
+                      <option value="transferencia">Mostrar dados da conta</option>
                     </SelectInput>
                   </td>
                   <td className="py-2 pr-3">

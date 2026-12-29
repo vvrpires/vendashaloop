@@ -177,3 +177,21 @@ Regra: o vendedor só salva a venda como paga em forma **recebida no balcão** (
 | Conferência de caixa (admin/Financeiro) | lista por data, forma, conta e vendedor, com totais; "Marcar como conferido" grava data e quem conferiu |
 | Reenviar a mesma conferência | nada muda (só confere o que ainda está a conferir) |
 | Vendedor chama `listConferencia` e `conferirBaixas` pela API | **403** |
+
+## rev.77 — Pedido de pagamento ao confirmar a venda
+
+Cada forma de pagamento diz se parcela (Só à vista / Parcela / Parcela só p/ empresa) e o que o sistema faz ao confirmar a venda (Gerar Pix, Gerar boleto(s), Mostrar dados da conta, Nada a gerar). Padrão: PIX, Cartão de Débito e Dinheiro só à vista; Cartão de Crédito e Boleto parcelam; Transferência parcela só para CNPJ.
+
+| Teste | Resultado |
+|---|---|
+| Vendedor confirma venda em PIX | Pix gerado no banco da conta da forma; QR Code e copia e cola na tela da venda |
+| Integração Inter sem chave Pix | aviso na tela: "Cadastre a chave Pix na integração para gerar Pix imediato." (venda fica salva; botão "Gerar Pix" depois) |
+| Aviso de pagamento do banco (Pix) | venda paga, cobrança "paga", nota **Liberada: Venda paga** na Emissão |
+| Boleto 3x para CNPJ | 3 boletos (com Pix) emitidos na confirmação, um por vencimento |
+| Transferência | mostra banco, agência e conta da conta da forma; CPF: parcelas bloqueadas ("parcelada só para cliente com CNPJ"); CNPJ: 2x aceito |
+| Dinheiro | só à vista; nada a gerar (recebido no balcão) |
+| PIX 3x forçado pela API | recusado: "PIX não pode ser parcelado…" |
+| Mudar o total de venda com Pix/boleto emitido (API) | recusado: "Esta venda já tem Pix ou boleto emitido no banco…" |
+| Cancelar venda | cobranças em aberto ficam "cancelada" no sistema (aviso de pagamento posterior não dá baixa) |
+| Outro vendedor chama `pagamentoVenda`/`solicitarPagamento` da venda | recusado: "Esse orçamento é de outro usuário." |
+| Valor, cliente e parcelas da cobrança | sempre lidos dos títulos no servidor; a tela só manda o número da venda |

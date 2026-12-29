@@ -1,4 +1,5 @@
 import { listFormasPagamento } from "@/lib/financeiro.functions";
+import { CobrancaVenda } from "@/components/cobranca-venda";
 import { createFileRoute } from "@tanstack/react-router";
 import { comCarregando } from "@/lib/carregando";
 import { CampoMoeda } from "@/components/campo-moeda";
@@ -121,6 +122,8 @@ export function OrcamentosPage() {
   const [locais, setLocais] = useState([]);
   // rev.68: formas de pagamento vêm de Financeiro › Contas e Caixas
   const [formas, setFormas] = useState([]);
+  // rev.77: venda recém-confirmada: o painel de pagamento gera o Pix/boletos sozinho
+  const [recemConfirmada, setRecemConfirmada] = useState("");
   async function reload() {
     listFormasPagamento()
       .then((f) => setFormas(f.filter((x) => x.ativo)))
@@ -161,6 +164,11 @@ export function OrcamentosPage() {
   const vendaComTitulos = vendaSalva && Number(salvo?.valorPago) > 0;
   // rev.76: só forma recebida no balcão (dinheiro, cartão na maquininha) pode ser salva como paga pelo vendedor
   const balcao = Boolean(formas.find((f) => f.nome === draft?.pagamento)?.recebeNoBalcao);
+  // rev.77: parcelas só nas formas que permitem (Cartão de Crédito, Boleto; Transferência só para CNPJ)
+  const formaSel = formas.find((f) => f.nome === draft?.pagamento);
+  const docEmpresa = String(draft?.clienteDoc ?? "").replace(/\D/g, "").length === 14;
+  const parcelavel =
+    !formaSel || formaSel.parcelamento === "sim" || (formaSel.parcelamento === "cnpj" && docEmpresa);
   // rev.73: boleto ganha prazo de 10, 15 ou 20 dias
   const boletoSelecionado =
     String(draft?.pagamento ?? "")
@@ -187,8 +195,16 @@ export function OrcamentosPage() {
   }, [draft]);
   async function persist(next) {
     setError("");
+    const antes = rows.find((r) => r.id === next.id)?.status;
     const saved = await saveOrcamento({ data: next });
     await reload();
+    if (next.status === "venda" && antes !== "venda") {
+      // rev.77: venda confirmada pelo Salvar: fica aberta para mostrar o pedido de pagamento
+      setNumero(saved.numero);
+      setDraft({ ...next, id: saved.id });
+      setRecemConfirmada(String(saved.id));
+      return saved;
+    }
     setDraft(null);
     return saved;
   }
@@ -212,6 +228,7 @@ export function OrcamentosPage() {
       ...next,
       id: saved.id,
     });
+    setRecemConfirmada(String(saved.id));
     await reload();
   }
   // rev.48: cancela o orçamento aberto (não vale para venda confirmada)
@@ -765,6 +782,16 @@ export function OrcamentosPage() {
                       ...(formas.find((f) => f.nome === e.target.value)?.recebeNoBalcao
                         ? {}
                         : { pagStatus: "aberto", valorPago: 0 }),
+                      // rev.77: forma que não parcela volta para À vista
+                      ...(() => {
+                        const f = formas.find((x) => x.nome === e.target.value);
+                        return !f ||
+                          f.parcelamento === "sim" ||
+                          (f.parcelamento === "cnpj" &&
+                            String(draft.clienteDoc ?? "").replace(/\D/g, "").length === 14)
+                          ? {}
+                          : { parcelas: 1 };
+                      })(),
                     })
                   }
                 >
@@ -796,8 +823,8 @@ export function OrcamentosPage() {
                 <Field label="Parcelas">
                   <SelectInput
                     aria-label="Parcelas"
-                    value={draft.parcelas ?? 1}
-                    disabled={vendaComTitulos}
+                    value={parcelavel ? (draft.parcelas ?? 1) : 1}
+                    disabled={vendaComTitulos || !parcelavel}
                     onChange={(e) => setDraft({ ...draft, parcelas: Number(e.target.value) })}
                   >
                     {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
@@ -806,6 +833,13 @@ export function OrcamentosPage() {
                       </option>
                     ))}
                   </SelectInput>
+                  {!parcelavel && draft.pagamento ? (
+                    <span className="mt-1 block text-xs text-muted">
+                      {formaSel?.parcelamento === "cnpj"
+                        ? `${draft.pagamento} parcelada só para cliente com CNPJ.`
+                        : `${draft.pagamento} é só à vista.`}
+                    </span>
+                  ) : null}
                 </Field>
               ) : null}
               {boletoSelecionado && !draft.prazoDias && (draft.parcelas ?? 1) > 1 ? (
@@ -835,16 +869,25 @@ export function OrcamentosPage() {
                 </Field>
               )}
               {vendaSalva ? (
-                <div className="sm:col-span-2 rounded border border-line p-3 text-sm">
-                  <span className="font-semibold">Pagamento: </span>
-                  <Badge value={draft.pagStatus} /> · recebido {brl(draft.valorPago)} de {brl(totals.total)}
-                  <span className="block text-xs text-muted">
-                    Atualizado pelas baixas em Financeiro › Contas a Receber.
-                    {vendaComTitulos
-                      ? " Para mudar forma, parcelas ou vencimento, estorne os recebimentos lá."
-                      : ""}
-                  </span>
-                </div>
+                <>
+                  <div className="sm:col-span-2 rounded border border-line p-3 text-sm">
+                    <span className="font-semibold">Pagamento: </span>
+                    <Badge value={draft.pagStatus} /> · recebido {brl(draft.valorPago)} de {brl(totals.total)}
+                    <span className="block text-xs text-muted">
+                      Atualizado pelas baixas em Financeiro › Contas a Receber.
+                      {vendaComTitulos
+                        ? " Para mudar forma, parcelas ou vencimento, estorne os recebimentos lá."
+                        : ""}
+                    </span>
+                  </div>
+                  {draft.id ? (
+                    <CobrancaVenda
+                      key={draft.id}
+                      id={String(draft.id)}
+                      gerarAoAbrir={recemConfirmada === String(draft.id)}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <>
                   <Field label="Pagamento na confirmação">

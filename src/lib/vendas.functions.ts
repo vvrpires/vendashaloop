@@ -2949,3 +2949,28 @@ export const listCatalogo = createServerFn({ method: "GET" })
       };
     });
   });
+
+// rev.77: pedido de pagamento da venda conforme a forma (Pix com QR Code, boletos, dados para transferência)
+export const pagamentoVenda = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: String(input?.id ?? "").replace(/\D/g, "") }))
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigir(who, "orcamentos");
+    if (!data.id) throw new Error("Venda não encontrada.");
+    await exigirOrcamento(who, data.id);
+    const { cobrancaDaVenda } = await import("@/lib/cobranca-venda.server");
+    return cobrancaDaVenda(await getSql(), data.id);
+  });
+
+export const solicitarPagamento = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({ id: String(input?.id ?? "").replace(/\D/g, "") }))
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigirAlgum(who, ["orcamentos_venda", "orcamentos_editar"]);
+    if (!data.id) throw new Error("Venda não encontrada.");
+    await exigirOrcamento(who, data.id);
+    const { solicitarPagamentoVenda } = await import("@/lib/cobranca-venda.server");
+    return solicitarPagamentoVenda(await getSql(), data.id, who.userId);
+  });

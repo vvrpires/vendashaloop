@@ -28,7 +28,7 @@ async function formaPorNome(sql, nome) {
   if (!nome) return null;
   return (
     (
-      await sql`select id, conta_id, recebe_no_balcao from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
+      await sql`select id, conta_id, recebe_no_balcao, parcelamento from cd_formas_pagamento where lower(nome) = ${String(nome).toLowerCase()}`
     )[0] ?? null
   );
 }
@@ -70,6 +70,11 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
       throw new Error(
         "Esta venda já tem recebimentos lançados no Contas a Receber. Estorne as baixas antes de cancelar a venda.",
       );
+    // rev.77: Pix/boleto em aberto da venda deixam de valer no sistema (aviso de pagamento posterior não dá baixa)
+    await sql`
+      update cd_cobrancas_bancarias set situacao = 'cancelada'
+      where situacao not in ('paga', 'cancelada')
+        and receber_id in (select id from cd_contas_receber where orcamento_id = ${orc.id} and status <> 'cancelado')`;
     await sql`
       update cd_contas_receber set status = 'cancelado', cancelado_em = now(), cancelado_por = ${String(usuarioId)},
         motivo_cancelamento = 'VENDA CANCELADA OU EXCLUIDA'
@@ -83,14 +88,24 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
       await sql`delete from cd_contas_receber where orcamento_id = ${orc.id} and status = 'aberto' and valor_recebido = 0`;
     return;
   }
+  const forma0 = await formaPorNome(sql, orc.pagamento);
   // rev.73: boleto com prazo (10/15/20 dias) = parcela única vencendo na data da venda + o prazo
   const prazo = Number(orc.prazoDias) || 0;
   const n = prazo ? 1 : Math.min(24, Math.max(1, Number(orc.parcelas) || 1));
   const primeiro = prazo
     ? new Date(Date.parse(`${orc.data}T12:00:00Z`) + prazo * 864e5).toISOString().slice(0, 10)
     : orc.primeiroVencimento || (n > 1 ? somarMeses(orc.data, 1) : orc.data);
+  // rev.77: só parcela a forma que permite (Cartão de Crédito, Boleto; Transferência só para empresa).
+  // Checado só quando a venda muda (vendas antigas fora da regra continuam como estão).
+  const ehEmpresa = String(orc.clienteDoc ?? "").replace(/\D/g, "").length === 14;
+  const erroParcela =
+    n > 1 && forma0?.parcelamento === "nao"
+      ? `${orc.pagamento} não pode ser parcelado. Use À vista ou escolha Cartão de Crédito ou Boleto.`
+      : n > 1 && forma0?.parcelamento === "cnpj" && !ehEmpresa
+        ? `${orc.pagamento} parcelada só para cliente com CNPJ.`
+        : "";
   const valores = dividir(total, n);
-  const forma = await formaPorNome(sql, orc.pagamento);
+  const forma = forma0;
   const desejado = valores.map((v, i) => ({ parcela: i + 1, valor: v, vencimento: somarMeses(primeiro, i) }));
   const igual =
     atuais.length === n &&
@@ -105,6 +120,18 @@ export async function sincronizarTitulosVenda(sql, orc, vendido: boolean, usuari
     // rev.76: o status de pagamento da venda vem sempre dos títulos (nunca do que a tela mandou)
     await sincronizarPagamentoOrc(sql, orc.id);
     return;
+  }
+  if (erroParcela) throw new Error(erroParcela);
+  // rev.77: venda com Pix/boleto já emitido no banco não muda valor, parcelas ou forma
+  if (atuais.length) {
+    const emitida = (
+      await sql`select 1 from cd_cobrancas_bancarias where receber_id = any(${atuais.map((t) => Number(t.id))}::int[])
+                and situacao not in ('cancelada') limit 1`
+    )[0];
+    if (emitida)
+      throw new Error(
+        "Esta venda já tem Pix ou boleto emitido no banco. Para mudar total, parcelas, vencimentos ou forma, cancele a venda e faça outra.",
+      );
   }
   // venda anterior ao Financeiro já quitada: o título antigo fica como está
   if (atuais.some((t) => t.origem === "migracao" && Number(t.valor_recebido) > 0)) return;
