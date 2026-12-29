@@ -4,6 +4,7 @@
 // Cartão de crédito não existe na API da Cora (só pelo Link de Pagamento no app).
 import { createHash } from "node:crypto";
 import https from "node:https";
+import { documentoValido } from "@/lib/documento";
 import type { AdaptadorBancario, Ambiente, Credenciais, EventoWebhook } from "@/lib/bancos/tipos";
 
 const BASE = {
@@ -121,27 +122,70 @@ function cliente(p) {
   return base;
 }
 
+// rev.80: o boleto é registrado na CIP (câmara dos bancos), que recusa CPF/CNPJ inválido e endereço incompleto,
+// inclusive no ambiente de teste da Cora
+function conferirPagador(p, boleto: boolean) {
+  const doc = so(p.documento);
+  if (doc.length !== 11 && doc.length !== 14)
+    throw new Error("O cliente precisa de CPF ou CNPJ no cadastro.");
+  if (!documentoValido(doc))
+    throw new Error(
+      `O ${doc.length === 14 ? "CNPJ" : "CPF"} do cliente (${doc}) é inválido. Corrija no cadastro.`,
+    );
+  if (String(p.nome || "").trim().length < 3)
+    throw new Error("O cliente precisa de nome com 3 letras ou mais.");
+  if (!boleto) return;
+  const falta = [
+    !String(p.endereco || "").trim() && "rua",
+    !String(p.numero || "").trim() && "número",
+    !String(p.bairro || "").trim() && "bairro",
+    !String(p.cidade || "").trim() && "cidade",
+    !/^[A-Z]{2}$/i.test(String(p.uf || "").trim()) && "UF",
+    so(p.cep).length !== 8 && "CEP",
+  ].filter(Boolean);
+  if (falta.length)
+    throw new Error(
+      `Para boleto na Cora o endereço do cliente precisa estar completo. Falta no cadastro: ${falta.join(", ")}.`,
+    );
+}
+
+const CIP = /not registered in CIP/i;
+
 async function emitir(c, ambiente, d, formas) {
   const valor = centavos(d.valor);
   if (valor < 500) throw new Error("A Cora só emite cobrança a partir de R$ 5,00.");
-  const doc = so(d.pagador.documento);
-  if (doc.length !== 11 && doc.length !== 14)
-    throw new Error("O cliente precisa de CPF ou CNPJ no cadastro.");
-  if (String(d.pagador.nome || "").trim().length < 3)
-    throw new Error("O cliente precisa de nome com 3 letras ou mais.");
+  conferirPagador(d.pagador, formas.includes("BANK_SLIP"));
   const t = await token(c, ambiente);
-  const r = await chamar(c, ambiente, "POST", "/v2/invoices/", {
+  const base = `${d.seuNumero}:${valor}:${d.vencimento}:${formas.join(",")}`;
+  const corpo = {
+    code: String(d.seuNumero || "").slice(0, 64),
+    customer: cliente(d.pagador),
+    services: [{ name: String(d.descricao || "COBRANCA").slice(0, 255), amount: valor }],
+    payment_terms: { due_date: d.vencimento },
+    payment_forms: formas,
+  };
+  // A recusa "not registered in CIP" também acontece por instabilidade da Cora (intermitente): tenta de novo
+  // até 2 vezes, com chave nova (a recusa não cria cobrança, então não há boleto em dobro).
+  let r = await chamar(c, ambiente, "POST", "/v2/invoices/", {
     token: t,
-    idempotencia: chaveIdempotencia(`${d.seuNumero}:${valor}:${d.vencimento}:${formas.join(",")}`),
-    json: {
-      code: String(d.seuNumero || "").slice(0, 64),
-      customer: cliente(d.pagador),
-      services: [{ name: String(d.descricao || "COBRANCA").slice(0, 255), amount: valor }],
-      payment_terms: { due_date: d.vencimento },
-      payment_forms: formas,
-    },
+    idempotencia: chaveIdempotencia(base),
+    json: corpo,
   });
-  if (r.status !== 200 && r.status !== 201) throw new Error(`A Cora recusou a cobrança: ${motivo(r)}`);
+  for (let tentativa = 2; tentativa <= 3 && r.status >= 400 && CIP.test(motivo(r)); tentativa += 1) {
+    await new Promise((ok) => setTimeout(ok, 2000 * (tentativa - 1)));
+    r = await chamar(c, ambiente, "POST", "/v2/invoices/", {
+      token: t,
+      idempotencia: chaveIdempotencia(`${base}:tentativa-${tentativa}`),
+      json: corpo,
+    });
+  }
+  if (r.status !== 200 && r.status !== 201) {
+    if (CIP.test(motivo(r)))
+      throw new Error(
+        "A Cora não conseguiu registrar o boleto na CIP (a câmara dos bancos), mesmo tentando 3 vezes. O CPF/CNPJ e o endereço do cliente passaram na conferência; isso costuma ser instabilidade da Cora. Tente de novo em alguns minutos. Se continuar, abra um chamado na Cora com o horário da tentativa.",
+      );
+    throw new Error(`A Cora recusou a cobrança: ${motivo(r)}`);
+  }
   const id = String(r.corpo?.id ?? "");
   if (!id) throw new Error("A Cora não devolveu o id da cobrança.");
   return {

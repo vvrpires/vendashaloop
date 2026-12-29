@@ -230,3 +230,16 @@ Testado contra um servidor que imita a API do Checkout Integrado (`POST /links`,
 | Instalação já em uso (empresa com CNPJ) ao atualizar | marcada como configurada pela migration 0043: não abre o assistente sozinha |
 | Gestão de TI › **Situação da instalação** | mesmas checagens (empresa, certificado, contas, formas, bancos, e-mail, HTTPS público, equipe) e botão Abrir assistente |
 | Vendedor | não é redirecionado; tela sem acesso; API `situacaoInstalacao` recusada: "Apenas o administrador do sistema vê a situação da instalação." |
+
+## rev.80 — Cora: "Bank slip not registered in CIP"
+
+A Cora registra o boleto na CIP (câmara dos bancos), que recusa CPF/CNPJ inválido e endereço incompleto, inclusive no ambiente de teste. A mesma recusa também acontece por instabilidade passageira da Cora.
+
+| Teste (boleto Cora) | Resultado |
+|---|---|
+| Cliente com CPF inválido | recusado antes de chamar a Cora: "O CPF do cliente (…) é inválido. Corrija no cadastro." |
+| Cliente sem rua, número e bairro | recusado antes de chamar a Cora: "…Falta no cadastro: rua, número, bairro." (antes o boleto ia sem endereço e a CIP recusava) |
+| Cora recusa 2 vezes por CIP e aceita na 3ª | boleto emitido (3 tentativas, chave de idempotência nova em cada uma; nenhum boleto em dobro) |
+| Cora recusa sempre por CIP | mensagem explicando que os dados passaram na conferência e que é instabilidade da Cora |
+| Cliente completo e válido | boleto emitido na 1ª tentativa, com o endereço completo |
+| Pix na Cora | continua sem exigir endereço (só CPF/CNPJ válido e nome) |
