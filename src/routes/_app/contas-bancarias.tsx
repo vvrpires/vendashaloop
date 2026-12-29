@@ -46,8 +46,12 @@ const vazia = () => ({
   integracaoId: "",
 });
 
-export function ContasBancariasPage() {
-  const [aba, setAba] = useState("contas");
+// rev.79: o assistente de primeira configuração abre uma aba só (contas ou formas), sem as outras
+export function ContasBancariasPage({
+  abaInicial = "contas",
+  soAba = false,
+}: { abaInicial?: string; soAba?: boolean } = {}) {
+  const [aba, setAba] = useState(abaInicial);
   const [dados, setDados] = useState<Awaited<ReturnType<typeof listContas>> | null>(null);
   const [form, setForm] = useState<ReturnType<typeof vazia> | null>(null);
   const [transf, setTransf] = useState<Awaited<ReturnType<typeof listTransferencias>>>([]);
@@ -142,7 +146,7 @@ export function ContasBancariasPage() {
           </Card>
         ) : null}
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className={soAba ? "hidden" : "flex flex-wrap gap-2"}>
         {abas.map(([id, label]) => (
           <button
             key={id}

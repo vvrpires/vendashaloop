@@ -10,6 +10,7 @@ import { BrandLogo, fundoStyle, imagemDe, useMarca } from "@/lib/use-marca";
 import { definirSenha, ensureProfile, sinalAtividade, verificarSessao } from "@/lib/vendas.functions";
 import { getBearerToken } from "@/lib/auth/client";
 import { SILENCIOSO } from "@/lib/carregando";
+import { precisaConfigurar } from "@/lib/instalacao.functions";
 
 function Icone({ nome }) {
   const comum = {
@@ -56,6 +57,12 @@ function Icone({ nome }) {
         <>
           <ellipse cx="12" cy="6" rx="7" ry="3" {...comum} />
           <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" {...comum} />
+        </>
+      ) : null}
+      {nome === "checklist" ? (
+        <>
+          <rect x="5" y="3" width="14" height="18" rx="2" {...comum} />
+          <path d="M8.5 8.5l1.2 1.2 2.3-2.4M8.5 14l1.2 1.2 2.3-2.4M14 8.5h2M14 14h2" {...comum} />
         </>
       ) : null}
       {nome === "certificado" ? (
@@ -386,6 +393,28 @@ export function AppShell({ children }) {
       cancelled = true;
     };
   }, [user?.id]);
+  // rev.79: instalação nova: o superadmin vai para o assistente de primeira configuração
+  // ("Fazer depois" adia até fechar o navegador)
+  const irPara = useNavigate();
+  useEffect(() => {
+    if (profile?.role !== "superadmin" || profile?.trocarSenha) return;
+    try {
+      if (window.sessionStorage.getItem("haloop-config-adiada")) return;
+    } catch {
+      // sem armazenamento: segue
+    }
+    if (path.startsWith("/primeira-configuracao")) return;
+    let vivo = true;
+    precisaConfigurar({ headers: SILENCIOSO })
+      .then((r) => {
+        if (vivo && r.abrir) void irPara({ to: "/primeira-configuracao", search: { passo: 1 } });
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.role, profile?.trocarSenha]);
   if (isPending)
     return (
       <div className="min-h-screen bg-bg p-6">

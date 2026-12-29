@@ -21,7 +21,7 @@ function urlWebhook(id, token) {
   const base = String(process.env.BETTER_AUTH_URL || "").replace(/\/+$/, "");
   return `${base}/api/webhook/banco/${id}/${token}`;
 }
-function acessoPublico() {
+export function acessoPublico() {
   const base = String(process.env.BETTER_AUTH_URL || "");
   let host = "";
   try {

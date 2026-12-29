@@ -215,3 +215,18 @@ Testado contra um servidor que imita a API do Checkout Integrado (`POST /links`,
 | Aviso quando nenhuma conta está ligada à integração | **503** e nada gravado (o banco reenvia); depois de ligar a conta, o reenvio dá baixa |
 | Webhook com token errado | **401** |
 | Regressão Inter (Pix) e Cora (boleto) | aviso, baixa e repetido como antes |
+
+## rev.79 — Assistente de primeira configuração e Situação da instalação
+
+| Teste | Resultado |
+|---|---|
+| Superadmin entra numa instalação nova (sem conclusão registrada) | vai direto para **Primeira configuração** (passo 1) |
+| Passos | 1. Empresa · 2. Certificado A1 · 3. Contas e caixas · 4. Formas de pagamento · 5. **Bancos** · 6. E-mail · 7. Teste final; cada passo é a tela de sempre (mesmas regras e permissões) |
+| Passos 3 e 4 | mostram só a aba do passo (sem Transferências/Categorias) |
+| Teste final com empresa sem endereço e certificado de outro CNPJ | "Pendente" nos dois, com **Corrigir** que abre o passo; **Concluir** recusado com a lista das pendências |
+| Certificado da mesma raiz de CNPJ (matriz/filial) | aviso, não bloqueia |
+| Concluir com os obrigatórios em ordem | gravado; novo login vai para o Painel |
+| **Fazer depois** | vai para o Painel e não volta a abrir sozinho até fechar o navegador |
+| Instalação já em uso (empresa com CNPJ) ao atualizar | marcada como configurada pela migration 0043: não abre o assistente sozinha |
+| Gestão de TI › **Situação da instalação** | mesmas checagens (empresa, certificado, contas, formas, bancos, e-mail, HTTPS público, equipe) e botão Abrir assistente |
+| Vendedor | não é redirecionado; tela sem acesso; API `situacaoInstalacao` recusada: "Apenas o administrador do sistema vê a situação da instalação." |

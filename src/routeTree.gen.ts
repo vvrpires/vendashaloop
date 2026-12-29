@@ -36,10 +36,12 @@ import { Route as AppLocaisEstoqueRouteImport } from './routes/_app/locais-estoq
 import { Route as AppOrcamentosRouteImport } from './routes/_app/orcamentos'
 import { Route as AppPainelRouteImport } from './routes/_app/painel'
 import { Route as AppPerfisRouteImport } from './routes/_app/perfis'
+import { Route as AppPrimeiraConfiguracaoRouteImport } from './routes/_app/primeira-configuracao'
 import { Route as AppProdutosRouteImport } from './routes/_app/produtos'
 import { Route as AppRelatoriosRouteImport } from './routes/_app/relatorios'
 import { Route as AppRelatoriosFinanceirosRouteImport } from './routes/_app/relatorios-financeiros'
 import { Route as AppRelatoriosTiRouteImport } from './routes/_app/relatorios-ti'
+import { Route as AppSituacaoInstalacaoRouteImport } from './routes/_app/situacao-instalacao'
 import { Route as AppTemaRouteImport } from './routes/_app/tema'
 import { Route as AppTemasSistemaRouteImport } from './routes/_app/temas-sistema'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -181,6 +183,11 @@ const AppPerfisRoute = AppPerfisRouteImport.update({
   path: '/perfis',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppPrimeiraConfiguracaoRoute = AppPrimeiraConfiguracaoRouteImport.update({
+  id: '/primeira-configuracao',
+  path: '/primeira-configuracao',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppProdutosRoute = AppProdutosRouteImport.update({
   id: '/produtos',
   path: '/produtos',
@@ -200,6 +207,11 @@ const AppRelatoriosFinanceirosRoute =
 const AppRelatoriosTiRoute = AppRelatoriosTiRouteImport.update({
   id: '/relatorios-ti',
   path: '/relatorios-ti',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppSituacaoInstalacaoRoute = AppSituacaoInstalacaoRouteImport.update({
+  id: '/situacao-instalacao',
+  path: '/situacao-instalacao',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppTemaRoute = AppTemaRouteImport.update({
@@ -260,10 +272,12 @@ export interface FileRoutesByFullPath {
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
   '/perfis': typeof AppPerfisRoute
+  '/primeira-configuracao': typeof AppPrimeiraConfiguracaoRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
   '/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
+  '/situacao-instalacao': typeof AppSituacaoInstalacaoRoute
   '/tema': typeof AppTemaRoute
   '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -298,10 +312,12 @@ export interface FileRoutesByTo {
   '/orcamentos': typeof AppOrcamentosRoute
   '/painel': typeof AppPainelRoute
   '/perfis': typeof AppPerfisRoute
+  '/primeira-configuracao': typeof AppPrimeiraConfiguracaoRoute
   '/produtos': typeof AppProdutosRoute
   '/relatorios': typeof AppRelatoriosRoute
   '/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/relatorios-ti': typeof AppRelatoriosTiRoute
+  '/situacao-instalacao': typeof AppSituacaoInstalacaoRoute
   '/tema': typeof AppTemaRoute
   '/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -338,10 +354,12 @@ export interface FileRoutesById {
   '/_app/orcamentos': typeof AppOrcamentosRoute
   '/_app/painel': typeof AppPainelRoute
   '/_app/perfis': typeof AppPerfisRoute
+  '/_app/primeira-configuracao': typeof AppPrimeiraConfiguracaoRoute
   '/_app/produtos': typeof AppProdutosRoute
   '/_app/relatorios': typeof AppRelatoriosRoute
   '/_app/relatorios-financeiros': typeof AppRelatoriosFinanceirosRoute
   '/_app/relatorios-ti': typeof AppRelatoriosTiRoute
+  '/_app/situacao-instalacao': typeof AppSituacaoInstalacaoRoute
   '/_app/tema': typeof AppTemaRoute
   '/_app/temas-sistema': typeof AppTemasSistemaRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -378,10 +396,12 @@ export interface FileRouteTypes {
     | '/orcamentos'
     | '/painel'
     | '/perfis'
+    | '/primeira-configuracao'
     | '/produtos'
     | '/relatorios'
     | '/relatorios-financeiros'
     | '/relatorios-ti'
+    | '/situacao-instalacao'
     | '/tema'
     | '/temas-sistema'
     | '/api/auth/$'
@@ -416,10 +436,12 @@ export interface FileRouteTypes {
     | '/orcamentos'
     | '/painel'
     | '/perfis'
+    | '/primeira-configuracao'
     | '/produtos'
     | '/relatorios'
     | '/relatorios-financeiros'
     | '/relatorios-ti'
+    | '/situacao-instalacao'
     | '/tema'
     | '/temas-sistema'
     | '/api/auth/$'
@@ -455,10 +477,12 @@ export interface FileRouteTypes {
     | '/_app/orcamentos'
     | '/_app/painel'
     | '/_app/perfis'
+    | '/_app/primeira-configuracao'
     | '/_app/produtos'
     | '/_app/relatorios'
     | '/_app/relatorios-financeiros'
     | '/_app/relatorios-ti'
+    | '/_app/situacao-instalacao'
     | '/_app/tema'
     | '/_app/temas-sistema'
     | '/api/auth/$'
@@ -667,6 +691,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPerfisRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/primeira-configuracao': {
+      id: '/_app/primeira-configuracao'
+      path: '/primeira-configuracao'
+      fullPath: '/primeira-configuracao'
+      preLoaderRoute: typeof AppPrimeiraConfiguracaoRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/produtos': {
       id: '/_app/produtos'
       path: '/produtos'
@@ -693,6 +724,13 @@ declare module '@tanstack/react-router' {
       path: '/relatorios-ti'
       fullPath: '/relatorios-ti'
       preLoaderRoute: typeof AppRelatoriosTiRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/situacao-instalacao': {
+      id: '/_app/situacao-instalacao'
+      path: '/situacao-instalacao'
+      fullPath: '/situacao-instalacao'
+      preLoaderRoute: typeof AppSituacaoInstalacaoRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/tema': {
@@ -765,10 +803,12 @@ interface AppRouteRouteChildren {
   AppOrcamentosRoute: typeof AppOrcamentosRoute
   AppPainelRoute: typeof AppPainelRoute
   AppPerfisRoute: typeof AppPerfisRoute
+  AppPrimeiraConfiguracaoRoute: typeof AppPrimeiraConfiguracaoRoute
   AppProdutosRoute: typeof AppProdutosRoute
   AppRelatoriosRoute: typeof AppRelatoriosRoute
   AppRelatoriosFinanceirosRoute: typeof AppRelatoriosFinanceirosRoute
   AppRelatoriosTiRoute: typeof AppRelatoriosTiRoute
+  AppSituacaoInstalacaoRoute: typeof AppSituacaoInstalacaoRoute
   AppTemaRoute: typeof AppTemaRoute
   AppTemasSistemaRoute: typeof AppTemasSistemaRoute
 }
@@ -798,10 +838,12 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppOrcamentosRoute: AppOrcamentosRoute,
   AppPainelRoute: AppPainelRoute,
   AppPerfisRoute: AppPerfisRoute,
+  AppPrimeiraConfiguracaoRoute: AppPrimeiraConfiguracaoRoute,
   AppProdutosRoute: AppProdutosRoute,
   AppRelatoriosRoute: AppRelatoriosRoute,
   AppRelatoriosFinanceirosRoute: AppRelatoriosFinanceirosRoute,
   AppRelatoriosTiRoute: AppRelatoriosTiRoute,
+  AppSituacaoInstalacaoRoute: AppSituacaoInstalacaoRoute,
   AppTemaRoute: AppTemaRoute,
   AppTemasSistemaRoute: AppTemasSistemaRoute,
 }
