@@ -802,6 +802,14 @@ export function OrcamentosPage() {
                   </SelectInput>
                 </Field>
               ) : null}
+              {boletoSelecionado && !draft.prazoDias && (draft.parcelas ?? 1) > 1 ? (
+                <p className="self-end pb-2 text-sm text-muted sm:col-span-2">
+                  Boleto parcelado em {draft.parcelas}x: um boleto por parcela (Contas a Receber › Cobrar).
+                  {String(draft.clienteDoc ?? "").replace(/\D/g, "").length === 14
+                    ? " Cliente com CNPJ: a nota pode ser emitida antes do pagamento."
+                    : " A nota sai após o pagamento da 1ª parcela."}
+                </p>
+              ) : null}
               {boletoSelecionado && draft.prazoDias ? (
                 <p className="self-end pb-2 text-sm text-muted">
                   Vence {draft.prazoDias} dias após a venda.

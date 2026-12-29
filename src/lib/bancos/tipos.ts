@@ -38,12 +38,12 @@ export interface AdaptadorBancario {
   gerarBoleto?(
     c: Credenciais,
     ambiente: Ambiente,
-    dados: { seuNumero: string; valor: number; vencimento: string; pagador: Pagador },
+    dados: { seuNumero: string; valor: number; vencimento: string; pagador: Pagador; descricao?: string },
   ): Promise<CobrancaGerada>;
   gerarPix?(
     c: Credenciais,
     ambiente: Ambiente,
-    dados: { valor: number; descricao: string; pagador: Pagador },
+    dados: { valor: number; descricao: string; pagador: Pagador; seuNumero?: string },
   ): Promise<CobrancaGerada>;
   consultarExtrato?(
     c: Credenciais,

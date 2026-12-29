@@ -298,6 +298,78 @@ export const opcoesIntegracao = createServerFn({ method: "GET" })
     }));
   });
 
+// emite uma cobrança (boleto com Pix ou Pix) para um título; usado por "Cobrar" e por "todas as parcelas"
+async function cobrarTitulo(sql, integ, receberId, tipo, userId) {
+  const { adaptador } = await import("@/lib/bancos/index.server");
+  const a = adaptador(integ.provedor);
+  const t = (
+    await sql`
+    select r.*, r.vencimento::text as venc, c.nome as cnome, c.documento, c.endereco, c.numero, c.bairro, c.municipio,
+           c.uf, c.cep, c.email, c.telefone
+    from cd_contas_receber r left join cd_clientes c on c.id = r.cliente_id where r.id = ${receberId}`
+  )[0];
+  if (!t) throw new Error("Título não encontrado.");
+  if (!["aberto", "parcial"].includes(t.status)) throw new Error("Só títulos em aberto podem ser cobrados.");
+  const ativa = (
+    await sql`select 1 from cd_cobrancas_bancarias where receber_id = ${t.id} and situacao not in ('cancelada', 'paga') limit 1`
+  )[0];
+  if (ativa) throw new Error("Este título já tem cobrança emitida no banco.");
+  const valor = Math.round((Number(t.valor) - Number(t.valor_recebido)) * 100) / 100;
+  const pagador = {
+    nome: String(t.cnome || t.cliente_nome || ""),
+    documento: String(t.documento || t.cliente_doc || ""),
+    endereco: String(t.endereco ?? ""),
+    numero: String(t.numero ?? ""),
+    bairro: String(t.bairro ?? ""),
+    cidade: String(t.municipio ?? ""),
+    uf: String(t.uf ?? ""),
+    cep: String(t.cep ?? ""),
+    email: String(t.email ?? ""),
+    telefone: String(t.telefone ?? ""),
+  };
+  if (tipo === "boleto") {
+    if (!a.gerarBoleto) throw new Error("Este provedor não emite boleto.");
+    if (!pagador.documento || !pagador.cep || !pagador.cidade || !pagador.uf)
+      throw new Error(
+        "Para boleto, o cliente precisa de CPF/CNPJ e endereço completo (CEP, cidade e UF) no cadastro.",
+      );
+  } else if (!a.gerarPix) throw new Error("Este provedor não gera Pix.");
+  const hojeIso = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const cred = await credenciaisDe(sql, integ.id);
+  const descricao =
+    t.total_parcelas > 1 ? `${t.descricao} PARCELA ${t.parcela}/${t.total_parcelas}` : String(t.descricao);
+  const gerada =
+    tipo === "boleto"
+      ? await a.gerarBoleto!(cred, integ.ambiente, {
+          seuNumero: `R${t.id}`,
+          valor,
+          vencimento: String(t.venc) < hojeIso ? hojeIso : String(t.venc),
+          pagador,
+          descricao,
+        })
+      : await a.gerarPix!(cred, integ.ambiente, { valor, descricao, pagador, seuNumero: `R${t.id}` });
+  await sql`
+    insert into cd_cobrancas_bancarias (integracao_id, receber_id, tipo, externo_id, seu_numero, valor, vencimento,
+      linha_digitavel, pix_copia_cola, usuario_id)
+    values (${integ.id}, ${t.id}, ${tipo}, ${gerada.externoId}, ${`R${t.id}`}, ${valor}, ${t.venc},
+            ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${userId})
+  `;
+  return {
+    ...gerada,
+    parcela: Number(t.parcela),
+    totalParcelas: Number(t.total_parcelas),
+    vencimento: String(t.venc),
+  };
+}
+
+async function integracaoAtiva(sql, id) {
+  const integ = (
+    await sql`select id, provedor, ambiente, ativo from cd_integracoes_bancarias where id = ${id}`
+  )[0];
+  if (!integ?.ativo) throw new Error("Escolha uma integração bancária ativa.");
+  return integ;
+}
+
 export const gerarCobranca = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input) => ({
@@ -307,64 +379,47 @@ export const gerarCobranca = createServerFn({ method: "POST" })
   }))
   .handler(async ({ context, data }) => {
     const who = await acesso(context.userId, "contas_receber_cobrar");
-    const { adaptador } = await import("@/lib/bancos/index.server");
     const sql = await getSql();
-    const integ = (
-      await sql`select id, provedor, ambiente, ativo from cd_integracoes_bancarias where id = ${data.integracaoId}`
-    )[0];
-    if (!integ?.ativo) throw new Error("Escolha uma integração bancária ativa.");
-    const a = adaptador(integ.provedor);
-    const t = (
-      await sql`
-      select r.*, r.vencimento::text as venc, c.nome as cnome, c.documento, c.endereco, c.numero, c.bairro, c.municipio,
-             c.uf, c.cep, c.email, c.telefone
-      from cd_contas_receber r left join cd_clientes c on c.id = r.cliente_id where r.id = ${data.receberId}`
-    )[0];
-    if (!t) throw new Error("Título não encontrado.");
-    if (!["aberto", "parcial"].includes(t.status))
-      throw new Error("Só títulos em aberto podem ser cobrados.");
-    const ativa = (
-      await sql`select 1 from cd_cobrancas_bancarias where receber_id = ${t.id} and situacao not in ('cancelada', 'paga') limit 1`
-    )[0];
-    if (ativa) throw new Error("Este título já tem cobrança emitida no banco.");
-    const valor = Math.round((Number(t.valor) - Number(t.valor_recebido)) * 100) / 100;
-    const pagador = {
-      nome: String(t.cnome || t.cliente_nome || ""),
-      documento: String(t.documento || t.cliente_doc || ""),
-      endereco: String(t.endereco ?? ""),
-      numero: String(t.numero ?? ""),
-      bairro: String(t.bairro ?? ""),
-      cidade: String(t.municipio ?? ""),
-      uf: String(t.uf ?? ""),
-      cep: String(t.cep ?? ""),
-      email: String(t.email ?? ""),
-      telefone: String(t.telefone ?? ""),
-    };
-    if (data.tipo === "boleto") {
-      if (!a.gerarBoleto) throw new Error("Este provedor não emite boleto.");
-      if (!pagador.documento || !pagador.cep || !pagador.cidade || !pagador.uf)
-        throw new Error(
-          "Para boleto, o cliente precisa de CPF/CNPJ e endereço completo (CEP, cidade e UF) no cadastro.",
-        );
-    } else if (!a.gerarPix) throw new Error("Este provedor não gera Pix.");
-    const hojeIso = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-    const cred = await credenciaisDe(sql, integ.id);
-    const gerada =
-      data.tipo === "boleto"
-        ? await a.gerarBoleto!(cred, integ.ambiente, {
-            seuNumero: `R${t.id}`,
-            valor,
-            vencimento: String(t.venc) < hojeIso ? hojeIso : String(t.venc),
-            pagador,
-          })
-        : await a.gerarPix!(cred, integ.ambiente, { valor, descricao: String(t.descricao), pagador });
-    await sql`
-      insert into cd_cobrancas_bancarias (integracao_id, receber_id, tipo, externo_id, seu_numero, valor, vencimento,
-        linha_digitavel, pix_copia_cola, usuario_id)
-      values (${integ.id}, ${t.id}, ${data.tipo}, ${gerada.externoId}, ${`R${t.id}`}, ${valor}, ${t.venc},
-              ${gerada.linhaDigitavel ?? ""}, ${gerada.pixCopiaECola ?? ""}, ${who.userId})
-    `;
-    return gerada;
+    return cobrarTitulo(
+      sql,
+      await integracaoAtiva(sql, data.integracaoId),
+      data.receberId,
+      data.tipo,
+      who.userId,
+    );
+  });
+
+// rev.74: boleto parcelado — um boleto para cada parcela em aberto da venda (cada um com o seu vencimento)
+export const gerarBoletosVenda = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({
+    receberId: Number(input?.receberId) || 0,
+    integracaoId: Number(input?.integracaoId) || 0,
+  }))
+  .handler(async ({ context, data }) => {
+    const who = await acesso(context.userId, "contas_receber_cobrar");
+    const sql = await getSql();
+    const integ = await integracaoAtiva(sql, data.integracaoId);
+    const base = (await sql`select orcamento_id from cd_contas_receber where id = ${data.receberId}`)[0];
+    if (!base?.orcamento_id) throw new Error("Este título não é de uma venda parcelada.");
+    const titulos = await sql`
+      select r.id from cd_contas_receber r
+      where r.orcamento_id = ${base.orcamento_id} and r.status in ('aberto', 'parcial')
+        and not exists (select 1 from cd_cobrancas_bancarias b where b.receber_id = r.id and b.situacao not in ('cancelada', 'paga'))
+      order by r.parcela`;
+    if (!titulos.length) throw new Error("Todas as parcelas em aberto já têm boleto emitido.");
+    const emitidos = [];
+    const falhas = [];
+    // um por vez: se o banco recusar uma parcela, as anteriores continuam emitidas e a mensagem diz qual falhou
+    for (const t of titulos) {
+      try {
+        emitidos.push(await cobrarTitulo(sql, integ, t.id, "boleto", who.userId));
+      } catch (err) {
+        falhas.push(err instanceof Error ? err.message : "falhou");
+        break;
+      }
+    }
+    return { emitidos, falhas };
   });
 
 export const listCobrancas = createServerFn({ method: "GET" })

@@ -14,7 +14,12 @@ import {
   opcoesReceber,
   saveReceber,
 } from "@/lib/financeiro.functions";
-import { gerarCobranca, listCobrancas, opcoesIntegracao } from "@/lib/integracoes.functions";
+import {
+  gerarBoletosVenda,
+  gerarCobranca,
+  listCobrancas,
+  opcoesIntegracao,
+} from "@/lib/integracoes.functions";
 
 export const Route = createFileRoute("/_app/contas-receber")({ component: ContasReceberPage });
 
@@ -538,6 +543,35 @@ export function ContasReceberPage() {
             >
               Emitir cobrança
             </Button>
+            {cobrar.t.orcamentoId && cobrar.t.totalParcelas > 1 ? (
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={() =>
+                  void executar(
+                    "Emitindo os boletos das parcelas...",
+                    async () => {
+                      const r = await gerarBoletosVenda({
+                        data: { receberId: cobrar.t.id, integracaoId: cobrar.integracaoId },
+                      });
+                      if (r.falhas.length)
+                        throw new Error(
+                          `${r.emitidos.length} boleto(s) emitido(s); a próxima parcela falhou: ${r.falhas[0]}`,
+                        );
+                      return r;
+                    },
+                    "Boletos de todas as parcelas em aberto emitidos.",
+                  ).then(async () =>
+                    setCobrar({
+                      ...cobrar,
+                      lista: await listCobrancas({ data: { receberId: cobrar.t.id } }),
+                    }),
+                  )
+                }
+              >
+                Boletos de todas as parcelas ({cobrar.t.totalParcelas}x)
+              </Button>
+            ) : null}
           </div>
           {cobrar.lista.length ? (
             <ul className="mt-3 divide-y divide-line text-sm">

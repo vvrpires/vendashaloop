@@ -70,7 +70,7 @@ export function EmissaoNfPage() {
   const [vendas, setVendas] = useState<Venda[]>([]);
   const [podeEmitir, setPodeEmitir] = useState(false);
   const [busca, setBusca] = useState("");
-  const [situacao, setSituacao] = useState("pendente");
+  const [situacao, setSituacao] = useState("todas");
   const [de, setDe] = useState("");
   const [ate, setAte] = useState("");
   const [aberta, setAberta] = useState(inicial);

@@ -1,6 +1,7 @@
 // rev.73: quando a nota (NF-e/NFS-e) de uma venda pode ser emitida.
 // Regra: só depois do pagamento confirmado (1ª parcela recebida, ou a venda toda).
-// Exceção: cliente com CNPJ + forma Boleto com prazo de 10, 15 ou 20 dias — a empresa precisa da nota para pagar.
+// Exceção: cliente com CNPJ + forma Boleto com prazo de 10, 15 ou 20 dias ou parcelado (rev.74) — a empresa precisa
+// da nota para pagar.
 
 export const PRAZOS_BOLETO = [10, 15, 20];
 export const ehBoleto = (forma) =>
@@ -13,6 +14,9 @@ export async function liberacaoNota(sql, orc) {
   const prazo = Number(orc.prazo_dias) || 0;
   if (doc.length === 14 && ehBoleto(orc.pagamento) && PRAZOS_BOLETO.includes(prazo))
     return { liberado: true, motivo: `Boleto ${prazo} dias para empresa` };
+  // rev.74: boleto parcelado para empresa também libera (a empresa precisa da nota para pagar as parcelas)
+  if (doc.length === 14 && ehBoleto(orc.pagamento) && Number(orc.parcelas) > 1)
+    return { liberado: true, motivo: `Boleto parcelado em ${Number(orc.parcelas)}x para empresa` };
   const titulos = await sql`
     select parcela, valor, valor_recebido, status from cd_contas_receber
     where orcamento_id = ${orc.id} and status <> 'cancelado' order by parcela`;
