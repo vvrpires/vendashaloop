@@ -20,15 +20,34 @@ async function dadosForma(sql, orc) {
   return f ?? null;
 }
 
-async function integracaoPara(sql, forma, recurso: "pix" | "boleto" | "link") {
-  const ativas =
-    await sql`select id, nome, provedor, ambiente, ativo from cd_integracoes_bancarias where ativo`;
+// rev.83: o banco é o da integração ligada à conta da forma. Se a conta tem integração e ela está inativa ou não
+// faz o que a forma pede, NÃO usa outro banco calado: diz o motivo. Só sem integração na conta é que vale a única
+// integração ativa que faça isso.
+const NOMES = { pix: "Pix", boleto: "boleto", link: "link de pagamento" };
+export async function escolherIntegracao(sql, forma, recurso: "pix" | "boleto" | "link") {
+  const todas =
+    await sql`select id, nome, provedor, ambiente, ativo from cd_integracoes_bancarias order by id`;
   const serve = (i) => provedorPorId(i.provedor)?.recursos.includes(recurso);
-  const daConta = ativas.find((i) => Number(i.id) === Number(forma?.integracao_id) && serve(i));
-  if (daConta) return daConta;
-  // sem integração ligada à conta da forma: usa a única integração ativa que faça isso, se houver só uma
-  const candidatas = ativas.filter(serve);
-  return candidatas.length === 1 ? candidatas[0] : null;
+  const oque = NOMES[recurso];
+  if (forma?.integracao_id) {
+    const i = todas.find((x) => Number(x.id) === Number(forma.integracao_id));
+    if (i && !i.ativo)
+      return {
+        integ: null,
+        motivo: `A integração ${i.nome}, ligada à conta ${forma.conta}, está inativa. Teste e ative em Gestão de TI › Integrações Bancárias.`,
+      };
+    if (i && !serve(i))
+      return { integ: null, motivo: `A integração ${i.nome} (conta ${forma.conta}) não gera ${oque}.` };
+    if (i) return { integ: i, motivo: "" };
+  }
+  const candidatas = todas.filter((i) => i.ativo && serve(i));
+  if (candidatas.length === 1) return { integ: candidatas[0], motivo: "" };
+  return {
+    integ: null,
+    motivo: candidatas.length
+      ? `A conta ${forma?.conta || "da forma"} não tem integração bancária e há mais de um banco que gera ${oque}. Escolha o banco da conta em Contas e Caixas.`
+      : `Nenhuma integração bancária ativa para ${oque}. Ligue a conta da forma ${forma?.nome ?? ""} a uma integração em Contas e Caixas.`,
+  };
 }
 
 /** Situação da cobrança da venda (o que mostrar ao vendedor), com QR Code pronto. */
@@ -45,7 +64,7 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
   const cobr = titulos.length
     ? await sql`
       select distinct on (b.receber_id) b.receber_id, b.tipo, b.situacao, b.linha_digitavel, b.pix_copia_cola, b.link_url,
-             b.vencimento::text as venc, i.nome as integracao
+             b.vencimento::text as venc, i.nome as integracao, b.integracao_id
       from cd_cobrancas_bancarias b join cd_integracoes_bancarias i on i.id = b.integracao_id
       where b.receber_id = any(${titulos.map((t) => Number(t.id))}::int[]) and b.situacao <> 'cancelada'
       order by b.receber_id, b.id desc`
@@ -68,6 +87,7 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
             tipo: String(c.tipo),
             situacao: String(c.situacao),
             integracao: String(c.integracao),
+            integracaoId: Number(c.integracao_id),
             linhaDigitavel: String(c.linha_digitavel ?? ""),
             pixCopiaECola: pix,
             linkUrl: link,
@@ -77,12 +97,14 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
         : null,
     });
   }
-  const integ = GERAVEL.includes(tipo) ? await integracaoPara(sql, forma, tipo as "pix") : null;
+  const esc = GERAVEL.includes(tipo) ? await escolherIntegracao(sql, forma, tipo as "pix") : null;
+  const integ = esc?.integ ?? null;
   return {
     numero: String(orc.numero),
     forma: String(orc.pagamento ?? ""),
     tipo,
     integracao: integ ? String(integ.nome) : "",
+    integracaoId: integ ? Number(integ.id) : 0,
     conta:
       tipo === "transferencia" && forma
         ? {
@@ -94,10 +116,7 @@ export async function cobrancaDaVenda(sql, orcamentoId) {
         : null,
     titulos: lista,
     pendentes: lista.filter((t) => ["aberto", "parcial"].includes(t.status) && !t.cobranca).length,
-    aviso:
-      GERAVEL.includes(tipo) && !integ
-        ? `Nenhuma integração bancária ativa para ${tipo === "pix" ? "Pix" : tipo === "link" ? "link de pagamento" : "boleto"}. Ligue a conta da forma ${orc.pagamento} a uma integração em Contas e Caixas.`
-        : "",
+    aviso: esc && !integ ? esc.motivo : "",
   };
 }
 
@@ -111,7 +130,8 @@ export async function solicitarPagamentoVenda(sql, orcamentoId, userId) {
   const falhas = [];
   let gerados = 0;
   if (GERAVEL.includes(tipo)) {
-    const integ = await integracaoPara(sql, forma, tipo as "pix");
+    const { integ, motivo } = await escolherIntegracao(sql, forma, tipo as "pix");
+    if (!integ) falhas.push(motivo);
     if (integ) {
       const { cobrarTitulo } = await import("@/lib/integracoes.functions");
       const titulos = await sql`
@@ -135,4 +155,40 @@ export async function solicitarPagamentoVenda(sql, orcamentoId, userId) {
     }
   }
   return { gerados, falhas, ...(await cobrancaDaVenda(sql, orcamentoId)) };
+}
+
+/** rev.83: Pix aberto gerado num banco que não é mais o da forma: gera um Pix novo no banco atual.
+ *  O Pix antigo deixa de aparecer (vence sozinho: Inter em 24 h, Cora no dia); se ainda assim for pago,
+ *  o aviso do banco antigo dá baixa normalmente, porque o dinheiro entrou. Boleto não troca por aqui. */
+export async function trocarPixDeBanco(sql, orcamentoId, receberId, userId) {
+  const orc = (await sql`select id, pagamento, status from cd_orcamentos where id = ${orcamentoId}`)[0];
+  if (!orc || orc.status !== "venda") throw new Error("Venda não encontrada.");
+  const t = (
+    await sql`select id, status from cd_contas_receber where id = ${receberId} and orcamento_id = ${orc.id}`
+  )[0];
+  if (!t || !["aberto", "parcial"].includes(String(t.status)))
+    throw new Error("Esta parcela não está em aberto.");
+  const forma = await dadosForma(sql, orc);
+  if (forma?.cobranca !== "pix") throw new Error("A forma desta venda não gera Pix.");
+  const { integ, motivo } = await escolherIntegracao(sql, forma, "pix");
+  if (!integ) throw new Error(motivo);
+  const antiga = (
+    await sql`select b.id, b.tipo, b.integracao_id, i.nome from cd_cobrancas_bancarias b
+              join cd_integracoes_bancarias i on i.id = b.integracao_id
+              where b.receber_id = ${t.id} and b.situacao = 'emitida' order by b.id desc limit 1`
+  )[0];
+  if (!antiga) throw new Error("Não há Pix em aberto para trocar.");
+  if (antiga.tipo !== "pix")
+    throw new Error("Só o Pix troca de banco por aqui. Boleto: cancele no banco onde foi emitido.");
+  if (Number(antiga.integracao_id) === Number(integ.id)) throw new Error(`O Pix já é da ${integ.nome}.`);
+  await sql`update cd_cobrancas_bancarias set situacao = 'cancelada' where id = ${antiga.id} and situacao = 'emitida'`;
+  const { cobrarTitulo } = await import("@/lib/integracoes.functions");
+  try {
+    await cobrarTitulo(sql, integ, t.id, "pix", userId);
+  } catch (err) {
+    // não conseguiu no banco novo: o Pix antigo volta a valer
+    await sql`update cd_cobrancas_bancarias set situacao = 'emitida' where id = ${antiga.id} and situacao = 'cancelada'`;
+    throw new Error(`Pix na ${integ.nome}: ${err instanceof Error ? err.message : "falhou"}`);
+  }
+  return cobrancaDaVenda(sql, orcamentoId);
 }

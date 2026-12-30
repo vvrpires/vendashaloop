@@ -2974,3 +2974,18 @@ export const solicitarPagamento = createServerFn({ method: "POST" })
     const { solicitarPagamentoVenda } = await import("@/lib/cobranca-venda.server");
     return solicitarPagamentoVenda(await getSql(), data.id, who.userId);
   });
+
+export const trocarPixBanco = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input) => ({
+    id: String(input?.id ?? "").replace(/\D/g, ""),
+    receberId: Number(input?.receberId) || 0,
+  }))
+  .handler(async ({ context, data }) => {
+    const who = await member(context.userId);
+    exigirAlgum(who, ["orcamentos_venda", "orcamentos_editar"]);
+    if (!data.id) throw new Error("Venda não encontrada.");
+    await exigirOrcamento(who, data.id);
+    const { trocarPixDeBanco } = await import("@/lib/cobranca-venda.server");
+    return trocarPixDeBanco(await getSql(), data.id, data.receberId, who.userId);
+  });

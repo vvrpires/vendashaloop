@@ -78,7 +78,7 @@ export async function verificarInstalacao() {
 
   // 4. formas de pagamento
   const formas = await sql`
-    select f.nome, f.conta_id, f.cobranca, c.integracao_id
+    select f.nome, f.conta_id, f.cobranca, c.integracao_id, c.nome as conta_nome
     from cd_formas_pagamento f left join cd_contas_bancarias c on c.id = f.conta_id and c.ativo
     where f.ativo order by f.ordem, f.id`;
   const semConta = formas.filter((f) => !f.conta_id).map((f) => f.nome);
@@ -100,13 +100,13 @@ export async function verificarInstalacao() {
   const ativas = integ.filter((i) => i.ativo);
   const { provedorPorId } = await import("@/lib/bancos/provedores");
   const precisam = formas.filter((f) => ["pix", "boleto", "link"].includes(String(f.cobranca)));
-  const semBanco = precisam
-    .filter((f) => {
-      const serve = (i) => provedorPorId(i.provedor)?.recursos.includes(f.cobranca);
-      const daConta = ativas.find((i) => Number(i.id) === Number(f.integracao_id) && serve(i));
-      return !daConta && ativas.filter(serve).length !== 1;
-    })
-    .map((f) => f.nome);
+  // rev.83: mesma escolha de banco usada ao gerar a cobrança
+  const { escolherIntegracao } = await import("@/lib/cobranca-venda.server");
+  const semBanco: string[] = [];
+  for (const f of precisam) {
+    const r = await escolherIntegracao(sql, { ...f, conta: f.conta_nome }, f.cobranca);
+    if (!r.integ) semBanco.push(`${f.nome} (${r.motivo})`);
+  }
   const falhou = ativas.filter((i) => i.teste_ok === false).map((i) => i.nome);
   itens.push({
     id: "bancos",
@@ -118,7 +118,7 @@ export async function verificarInstalacao() {
       : falhou.length
         ? `O último teste falhou: ${falhou.join(", ")}.`
         : semBanco.length
-          ? `Formas que geram cobrança sem banco ligado à conta: ${semBanco.join(", ")}. Ligue a conta dessas formas a um banco ativo (Contas e caixas) ou desative a forma (Formas de pagamento).`
+          ? `Formas sem banco para gerar a cobrança: ${semBanco.join("; ")}`
           : ativas.map((i) => i.nome).join(", "),
   });
 

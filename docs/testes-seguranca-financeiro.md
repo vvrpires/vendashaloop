@@ -277,3 +277,18 @@ Causa: a forma "Link de Pagamento" (criada ativa na rev.78) gera link pela Infin
 | Com venda já feita em Link de Pagamento | forma mantida (não mexe em quem já usa) |
 | Link de Pagamento desativada | passo 5 "Em ordem: CORA PJ" e ✓ na lista |
 | Cada passo do assistente | mostra no topo o resultado da checagem daquele passo, com o motivo e "Conferir de novo" |
+
+## rev.83 — Trocar o banco do Pix
+
+Causa: quando a conta da forma PIX tinha uma integração **inativa** (ou que não gera Pix), o sistema usava calado a única outra integração ativa que gerasse Pix, e continuava mostrando o banco antigo.
+
+| Teste | Resultado |
+|---|---|
+| Venda PIX gerada na Cora; forma PIX passa para a conta do Inter com o Inter **inativo** | painel não mostra mais "banco: CORA"; mostra "A integração INTER PJ, ligada à conta CONTA PJ INTER, está inativa. Teste e ative…" |
+| Nova venda PIX nessa situação | não gera na Cora; mostra o mesmo motivo |
+| Inter ativado; reabre a venda com o Pix da Cora em aberto | "Este Pix foi gerado na CORA PJ, mas o banco da forma PIX agora é a INTER PJ." + botão **Gerar novo Pix na INTER PJ** |
+| Clicar no botão | Pix novo do Inter com QR; o da Cora fica "cancelada" no sistema (vence sozinho no banco) |
+| Banco novo recusa o Pix | o Pix antigo volta a valer no sistema |
+| Boleto emitido em outro banco | só o aviso: cancelar no banco de origem antes de emitir outro (não troca sozinho) |
+| Cada parcela | mostra "Gerado na <banco>" |
+| Situação da instalação › Bancos com a integração da conta inativa | "Formas sem banco para gerar a cobrança: PIX (A integração INTER PJ … está inativa…)" |

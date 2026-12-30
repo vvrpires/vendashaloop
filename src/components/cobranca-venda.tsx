@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
 import { comCarregando } from "@/lib/carregando";
 import { brl } from "@/lib/money";
-import { pagamentoVenda, solicitarPagamento } from "@/lib/vendas.functions";
+import { pagamentoVenda, solicitarPagamento, trocarPixBanco } from "@/lib/vendas.functions";
 
 // rev.77: pedido de pagamento da venda confirmada (Pix com QR Code, boletos, dados para transferência)
 
@@ -32,6 +32,19 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
   const [dados, setDados] = useState<Dados | null>(null);
   const [erro, setErro] = useState("");
 
+  // rev.83: Pix aberto num banco que não é mais o da forma
+  async function trocar(receberId: number) {
+    setErro("");
+    try {
+      setDados(
+        await comCarregando("Gerando o Pix no banco atual...", () =>
+          trocarPixBanco({ data: { id, receberId } }),
+        ),
+      );
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Não foi possível trocar o banco do Pix.");
+    }
+  }
   async function gerar() {
     setErro("");
     try {
@@ -62,8 +75,7 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
   }, [id]);
 
   if (!dados) return erro ? <p className="text-sm text-danger">{erro}</p> : null;
-  const geravel =
-    (dados.tipo === "pix" || dados.tipo === "boleto") && dados.integracao && dados.pendentes > 0;
+  const geravel = ["pix", "boleto", "link"].includes(dados.tipo) && dados.integracao && dados.pendentes > 0;
 
   return (
     <div
@@ -114,6 +126,31 @@ export function CobrancaVenda({ id, gerarAoAbrir = false }: { id: string; gerarA
               </b>{" "}
               · vence {dataBr(t.vencimento)} · {SIT[t.status] ?? t.status}
             </p>
+            {t.cobranca && t.status !== "pago" ? (
+              <p className="mt-1 text-xs text-muted">Gerado na {t.cobranca.integracao}</p>
+            ) : null}
+            {t.cobranca &&
+            t.status !== "pago" &&
+            dados.integracaoId &&
+            t.cobranca.integracaoId !== dados.integracaoId ? (
+              <div className="mt-2 rounded border border-[#c47f00] p-2 text-xs text-[#c47f00]">
+                {t.cobranca.tipo === "pix" ? (
+                  <>
+                    Este Pix foi gerado na {t.cobranca.integracao}, mas o banco da forma {dados.forma} agora é
+                    a {dados.integracao}.{" "}
+                    <Button type="button" onClick={() => void trocar(t.id)}>
+                      Gerar novo Pix na {dados.integracao}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    Esta cobrança foi emitida na {t.cobranca.integracao}; o banco da forma agora é a{" "}
+                    {dados.integracao}. Boleto não troca de banco sozinho: cancele-o na{" "}
+                    {t.cobranca.integracao} antes de emitir outro.
+                  </>
+                )}
+              </div>
+            ) : null}
             {t.cobranca && t.status !== "pago" ? (
               <div className="mt-2 flex flex-wrap items-start gap-3">
                 {t.cobranca.qr ? (
